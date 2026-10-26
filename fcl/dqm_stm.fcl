@@ -11,32 +11,22 @@ physics:
 {
   producers : {}
   analyzers : {
-   dqmStm :
+   dqmStm   :
    {
-     module_type : DqmStm
-     phHPGeTag: "makeSTMDigis:phHPGe"
-     phLaBrTag: "makeSTMDigis:phLaBr"
-     rawHPGeTag: "makeSTMDigis:rawHPGe"
-     rawLaBrTag: "makeSTMDigis:rawLaBr"
-     zsHPGeTag: "makeSTMDigis:zsHPGe"
-     zsLaBrTag: "makeSTMDigis:zsLaBr"
-     HPGefragSummaryTag: "makeSTMDigis:stmFragSummaryHPGe"
-     LaBrfragSummaryTag: "makeSTMDigis:stmFragSummaryLaBr"
+     module_type         : DqmStm
+     phHPGeTag           : "makeSTMDigis:phHPGe"
+     phLaBrTag           : "makeSTMDigis:phLaBr"
+     rawHPGeTag          : "makeSTMDigis:rawHPGe"
+     rawLaBrTag          : "makeSTMDigis:rawLaBr"
+     zsHPGeTag           : "makeSTMDigis:zsHPGe"
+     zsLaBrTag           : "makeSTMDigis:zsLaBr"
+     HPGefragSummaryTag  : "makeSTMDigis:stmFragSummaryHPGe"
+     LaBrfragSummaryTag  : "makeSTMDigis:stmFragSummaryLaBr"
    }
-
-   dqmStm2 :
-   {
-     module_type : DqmStm2
-     phHPGeDigisTag: "makeSTMDigis:phHPGe"
-     phLaBrDigisTag: "makeSTMDigis:phLaBr"
-     fragSummaryHPGeTag: "makeSTMDigis:stmFragSummaryHPGe"
-     fragSummaryLaBrTag: "makeSTMDigis:stmFragSummaryLaBr"
-   }
-
   }  
 
  MyTrigPath : []
- MyEndPath : [dqmStm,dqmStm2]
+ MyEndPath : [dqmStm ]
 }
 
-services.TFileService.fileName : "dqm_stm_comparison.root"
+services.TFileService.fileName : "dqm_stm.root"

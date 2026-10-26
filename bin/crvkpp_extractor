@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
-# bash script to run crv_extractor.py
+# bash script to run crvkpp_extractor.py
 #
-#  DJT - Mar 2025
+#  DJT - Dec 2025
 #
 #---------------------------------
 function usage {
@@ -30,7 +30,7 @@ while getopts "hi" opt; do
 done
 shift $((OPTIND-1))
 if $insert; then
-    python $python_path/crv_extractor.py --insert $1
+    python $python_path/crvkpp_extractor.py --insert $1
 else
-    python $python_path/crv_extractor.py $1
+    python $python_path/crvkpp_extractor.py $1
 fi
