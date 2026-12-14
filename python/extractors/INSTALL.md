@@ -38,19 +38,22 @@ Use the symlink pattern, as for the web app and the evaluator:
 ln -sfn $EXT /exp/mu2e/app/users/mu2eai/dqm-extract/current
 ```
 
-## The source has to exist
+## The source
 
-`dqm-extract` will not create a source. `dqmTool commit-value` would, but a
-source invented by a typo in a config is a row nobody can delete and would
-silently collect metrics nothing reads — so the runner insists the `source:`
-csv already matches exactly one row in `dqm.sources`, and says how many it
-matched if not.
+The first commit creates it — `dqmTool commit-value` makes whatever sources it
+needs, when it needs them — so a new dataset takes no preparation in
+`dqm.sources`. Until that first commit the source simply has no row, nothing is
+recorded against it, and every file in the dataset counts as new; the log says
+so rather than failing.
 
-For a new dataset that means committing one value by hand first, which also
-makes you choose the stream deliberately. **The stream appears nowhere in a
-file name**, so nothing can derive it; `dqm.mu2e.cosmics.cosmicp1-000-000-file`
-gives process `cosmicp1`, version `000-000` and aggregation `file`, and the
-stream is yours to pick. As of this writing no `cosmicp1` source exists.
+What nothing can derive is the stream: **it appears nowhere in a file name**.
+`dqm.mu2e.cosmics.cosmicp1-000-000-file` gives process `cosmicp1`, version
+`000-000` and aggregation `file`, and the stream is yours to pick. So read the
+four fields of `source:` twice before the first commit in commit mode — the
+shape is checked when the config loads, but only you can see that the stream is
+the intended one, and a typo creates a second source rather than being caught.
+`--dry-run` prints the commit without running it, which is the cheap way to
+look. As of this writing no `cosmicp1` source exists.
 
 ## Write a config
 
@@ -62,7 +65,7 @@ its log into a git checkout.
 |---|---|---|
 | `extractor` | required | registry key, e.g. `cosmicp1`. `--check` lists the known ones if it is wrong |
 | `dataset` | required | the metacat did, e.g. `mu2e:dqm.mu2e.cosmics.cosmicp1-000-000-file.root` |
-| `source` | required | `process,stream,aggregation,version` — the csv dqmTool takes. Must already exist; see above |
+| `source` | required | `process,stream,aggregation,version` — the csv dqmTool takes. Created by the first commit; see above |
 | `commit` | `false` | `false` writes the csv and stops before dqmTool |
 | `max_files` | `50` | per invocation; a backlog drains over several |
 | `min_run` | none | skip files from before this run — see "Set a floor" |
@@ -97,8 +100,8 @@ $EXT $CFG --file /pnfs/mu2e/persistent/datasets/.../dqm.mu2e....126304_000180-00
 # 3. whatever is new in the dataset, still writing nothing to the database.
 $EXT $CFG --max-files 3
 
-# 4. the commit, printed rather than run. Needs Muse set up for dqmTool, and
-#    the source to exist. --dry-run implies --commit.
+# 4. the commit, printed rather than run. Needs Muse set up for dqmTool.
+#    --dry-run implies --commit.
 $EXT $CFG --file dqm.mu2e....126304_000180-001.root --dry-run
 ```
 
@@ -107,8 +110,9 @@ Step 2 writes `<file stem>.txt` in the workdir — read it. Each line is
 histogram the table names that this file does not have.
 
 Step 4 prints the `INSERT` statements dqmTool would run, including the
-`dqm.values` rows it would create for metric names that do not exist yet.
-That is the last chance to see a name before it is permanent:
+`dqm.sources` row if the source is new and the `dqm.values` rows for metric
+names that do not exist yet. That is the last chance to see a name before it is
+permanent:
 
 ```
 DRYRUN would execute: INSERT INTO dqm.values (groupx,subgroup,namex)  VALUES ('crv','crvDigiDQM/h1_peakAdc','mean') RETURNING vid;
@@ -191,7 +195,9 @@ and nothing reaches the database, which is the state to inspect first:
    flagged the runner refuses the file and asks whether this is the right
    extractor for this dataset, rather than committing a file of zeroes that
    look like measurements.
-3. Set `commit: true`, run once by hand, and read the log before letting cron
+3. Check the `source:` csv, since the first commit creates it if it is new and
+   `--dry-run` is what shows you the row before it exists.
+4. Set `commit: true`, run once by hand, and read the log before letting cron
    have it.
 
 ## Writing an extractor for another dataset
