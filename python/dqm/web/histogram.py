@@ -25,12 +25,19 @@ drawn as the reference: a heavier gold outline with the data as points over
 it, and a line under the plot saying which file was used and why, because a
 reference is not rigorously maintained and the wrong one overlaid silently
 would be worse than none.
+
+A file now runs to several hundred histograms, which is more than one figure
+should hold: each panel costs about 11 ms to build and 9 kB to send, and that
+is paid again on every redraw. So the histogram dropdown offers "all of
+<group>" per top-level directory as well as "all" -- a DQM file is organised
+by the module that filled it, so a group is a subsystem or a stage and is a
+view somebody actually wants, where an arbitrary page of 120 is not.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import dash
 from dash import Input, Output, State, dcc, html
@@ -98,10 +105,52 @@ NORM_OPTIONS = [
 GRID_COLUMNS = 3
 GRID_PANEL_HEIGHT = 240
 
-# A ceiling on how many panels are drawn at once. A file of a hundred
-# histograms is already a few megabytes of figure; beyond this the browser
-# stops being responsive, so the extra ones are named rather than drawn.
-MAX_GRID_PANELS = 120
+# A ceiling on how many panels are drawn at once. Each panel costs about
+# 11 ms to build and 9 kB of figure, measured on a 368-histogram file, and
+# that is paid again on every redraw -- a change of fit, of normalization, of
+# file B. 200 is where an ordinary file is drawn whole (the CRV reco files run
+# to 121, over the old cap of 120) without the biggest ones taking eight
+# seconds a click. Past it the extras are named rather than drawn, and a file
+# too big for one view is read a group at a time: see GROUP_PREFIX.
+MAX_GRID_PANELS = 200
+
+# The histogram dropdown offers "all of <group>" per top-level directory in
+# the file, which is how a file of several hundred is looked at without ever
+# drawing several hundred panels. A DQM file is organised by the module that
+# filled it -- crvDigiDQM, crvRecoDQM, Validation -- so the top level is a
+# subsystem or a stage, and "all of crvRecoDQM" is a question somebody
+# actually has. The containing directory would split finer, but on a real
+# file that is 22 groups of 3 to 91 with names like
+# "Validation/TriggerResults_TriggerResults_noName_DL0": too many pages, most
+# of them nearly empty, none of them readable in a dropdown.
+GROUP_PREFIX = "__group__"
+
+
+def _group_of(path: str) -> str:
+    """The top-level directory of a histogram path, or "" for a bare name."""
+    return path.split("/", 1)[0] if "/" in path else ""
+
+
+def _group_options(entries) -> List[dict]:
+    """One "all of <group>" entry per top-level directory, in file order.
+
+    File order rather than alphabetical or by size: it is the order the
+    modules ran, which is the order someone reading the file expects. Omitted
+    when there is only one group, where it would merely repeat "all".
+    """
+    seen: List[str] = []
+    counts: Dict[str, int] = {}
+    for e in entries:
+        g = _group_of(e.path)
+        if not g:
+            continue
+        if g not in counts:
+            seen.append(g)
+        counts[g] = counts.get(g, 0) + 1
+    if len(seen) < 2:
+        return []
+    return [{"label": f"all of {g} ({counts[g]})", "value": GROUP_PREFIX + g}
+            for g in seen]
 
 
 def _catalog_available() -> bool:
@@ -472,7 +521,7 @@ def layout() -> Any:
 
 def _draw_all(file_a: str, file_b: Optional[str], opts: List[str],
               fit_choice: Optional[str], golden: bool = False,
-              norm: Optional[str] = None):
+              norm: Optional[str] = None, group: Optional[str] = None):
     """Every 1-D histogram in the file, as a grid of panels.
 
     Comparison runs for all of them when a second file is given -- it costs
@@ -494,6 +543,15 @@ def _draw_all(file_a: str, file_b: Optional[str], opts: List[str],
     if not entries:
         return {}, error_box("No 1-D histograms in that file.", kind="warn")
 
+    if group is not None:
+        entries = [e for e in entries if _group_of(e.path) == group]
+        if not entries:
+            # The group came from this file's own contents, so this means the
+            # file changed underneath the selection -- worth saying rather
+            # than drawing an empty grid.
+            return {}, error_box(
+                f"No histograms under {group!r} in this file.", kind="warn")
+
     fb = None
     if file_b:
         try:
@@ -506,13 +564,19 @@ def _draw_all(file_a: str, file_b: Optional[str], opts: List[str],
     counts: dict = {}
     missing_in_b = 0
     normalized = 0
+    unreadable = 0
 
     for entry in shown:
         try:
             ha = fa.read(entry.path)
         except Exception:
-            # One unreadable histogram should not lose the other eighty.
-            LOGGER.debug("could not read %s", entry.path)
+            # One unreadable histogram should not lose the other eighty --
+            # but it is counted and reported below. Dropping it silently made
+            # a panel simply absent from the grid, which reads as a histogram
+            # that is not in the file. Two in the 368-histogram CRV file are
+            # ROOT labelled-bin histograms that uproot will not convert.
+            LOGGER.debug("could not read %s", entry.path, exc_info=True)
+            unreadable += 1
             continue
 
         spec = PlotSpec(xlabel="", ylabel="", logy="logy" in opts, legend=False)
@@ -567,12 +631,19 @@ def _draw_all(file_a: str, file_b: Optional[str], opts: List[str],
     )
 
     notes: List[Any] = [
-        html.Span(f"{len(specs)} histograms", style={"fontWeight": 600})
+        html.Span(f"{len(specs)} histograms"
+                  + (f" in {group}" if group else ""),
+                  style={"fontWeight": 600})
     ]
     if len(entries) > len(shown):
+        more = ("select a group, or one by name, to see the rest" if group is None
+                else "select one by name to see the rest")
         notes.append(html.Span(
-            f"  |  showing the first {len(shown)} of {len(entries)}; "
-            f"select one by name to see the rest", style={"color": "#8a6d00"}))
+            f"  |  showing the first {len(shown)} of {len(entries)}; {more}",
+            style={"color": "#8a6d00"}))
+    if unreadable:
+        notes.append(html.Span(
+            f"  |  {unreadable} could not be read", style={"color": "#8a6d00"}))
     if counts:
         tally = ", ".join(f"{k}: {v}" for k, v in sorted(counts.items()))
         notes.append(html.Span(f"  |  {tally}", style={"color": "#555"}))
@@ -676,6 +747,7 @@ def register(app) -> None:
 
         options = ([{"label": f"all ({len(entries)} histograms)",
                      "value": ALL_HISTOGRAMS}]
+                   + _group_options(entries)
                    + [{"label": e.path, "value": e.path} for e in entries])
         # Keep the current selection when the new file also has it, so
         # stepping through files of a dataset does not reset the view --
@@ -718,9 +790,11 @@ def register(app) -> None:
         except Exception as exc:
             return {}, error_box(f"{type(exc).__name__}: {exc}")
 
-        if path == ALL_HISTOGRAMS:
+        if path == ALL_HISTOGRAMS or path.startswith(GROUP_PREFIX):
+            group = (path[len(GROUP_PREFIX):]
+                     if path.startswith(GROUP_PREFIX) else None)
             figure, detail = _draw_all(file_a, file_b, opts, fit_choice,
-                                       golden=golden, norm=norm)
+                                       golden=golden, norm=norm, group=group)
             return figure, _with_golden(detail, caption, trouble)
 
         try:

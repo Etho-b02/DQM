@@ -1,0 +1,23 @@
+# One cosmicp1 dataset into one DQM source.
+#
+# Copy this to the extractor's own working directory before using it: left
+# here it would write its csv files and its log into a git checkout.
+
+extractor: cosmicp1
+dataset:   mu2e:dqm.mu2e.cosmics.cosmicp1-000-000-file.root
+
+# process,stream,aggregation,version -- the csv dqmTool takes. This source
+# does not exist in dqm.sources yet; see INSTALL.md, "The source has to exist".
+# The stream is a choice, not something read off the file name.
+source:    cosmicp1,cosmics,file,000-000
+
+commit:     false      # read INSTALL.md before turning this on
+max_files:  50
+
+# Start here rather than at the beginning of the dataset. Without a floor a
+# new config works through every file the dataset has ever held, oldest first,
+# and the old ones are on tape.
+min_run:    126000
+
+log:        extract.log
+log_level:  INFO
