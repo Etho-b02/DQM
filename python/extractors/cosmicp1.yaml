@@ -7,7 +7,8 @@ extractor: cosmicp1
 dataset:   mu2e:dqm.mu2e.cosmics.cosmicp1-000-000-file.root
 
 # process,stream,aggregation,version -- the csv dqmTool takes. This source
-# does not exist in dqm.sources yet; see INSTALL.md, "The source has to exist".
+# does not exist in dqm.sources yet; the first commit creates it, so read the
+# four fields twice before turning commit on -- see INSTALL.md, "The source".
 # The stream is a choice, not something read off the file name.
 source:    cosmicp1,cosmics,file,000-000
 
