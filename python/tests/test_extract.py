@@ -235,15 +235,25 @@ def test_the_lexical_floor_works_where_a_run_floor_cannot(tmp_path, monkeypatch)
     assert r.todo(7) == names[1:]
 
 
-def test_a_source_matching_no_rows_is_an_error(tmp_path):
+def test_a_source_with_no_row_yet_is_not_an_error(tmp_path, monkeypatch):
+    """dqmTool creates the source on the first commit, so until then there is
+    simply nothing recorded against it and the whole dataset is new."""
     class NoSource:
         def sources(self, **_):
             return pd.DataFrame([])
 
+        def files(self, **_):
+            raise AssertionError("dqm.files must not be asked about no source")
+
+    names = [name_for(126000), name_for(126001)]
+    import dqm.catalog as catalog
+    monkeypatch.setattr(catalog, "dataset_files",
+                        lambda did, newest_first=True: list(names),
+                        raising=False)
     r = Runner(config(workdir=tmp_path, log=None), reader=NoSource(),
                extractor=Table())
-    with pytest.raises(DqmConfigError, match="matches 0 rows"):
-        r.sid()
+    assert r.sid() is None
+    assert r.todo(None) == names
 
 
 def test_a_source_matching_several_rows_is_an_error(tmp_path):
@@ -510,18 +520,32 @@ def test_a_path_is_opened_where_it_was_given(tmp_path, monkeypatch):
     assert seen == [f"/pnfs/x/{name_for(126000)}"]
 
 
-def test_a_single_file_commit_still_refuses_to_invent_a_source(tmp_path,
+def test_a_single_file_commit_reads_nothing_from_the_database(tmp_path,
                                                                monkeypatch):
-    """dqmTool would create one, and a one-off run is exactly where a typo
-    in the config would otherwise slip through."""
-    class NoSource:
+    """dqmTool creates the source if it is new, so a one-file commit needs no
+    read at all -- the commit is the only database contact."""
+    class NoReader:
         def sources(self, **_):
-            return pd.DataFrame([])
+            raise AssertionError("a single file must not look up the source")
+
+        def files(self, **_):
+            raise AssertionError("a single file must not consult dqm.files")
+
+    import dqm.catalog as catalog
+    import dqm.hist as hist_mod
+    monkeypatch.setattr(catalog, "file_url", lambda n, **k: f"/fake/{n}",
+                        raising=False)
+    monkeypatch.setattr(hist_mod, "open_file", lambda p: FakeHistFile(),
+                        raising=False)
 
     r = Runner(config(workdir=tmp_path, log=None, commit=True),
-               reader=NoSource(), extractor=Table())
-    with pytest.raises(DqmConfigError, match="matches 0 rows"):
-        r.run_one(name_for(126000))
+               reader=NoReader(), extractor=Table())
+    committed = []
+    monkeypatch.setattr(r, "_commit",
+                        lambda *a: committed.append(a) or True)
+    res = r.run_one(name_for(126000))
+    assert (res.extracted, res.committed, res.failed) == (1, 1, 0)
+    assert len(committed) == 1
 
 
 # -- the dry run -------------------------------------------------------------

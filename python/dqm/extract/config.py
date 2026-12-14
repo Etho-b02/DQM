@@ -41,7 +41,10 @@ the working directory are the thing to read before turning it on.
 
 The `source` is the csv dqmTool takes: process,stream,aggregation,version.
 It is not derived from the dataset name -- the stream appears nowhere in a
-file name, which is the same wall dqm.golden's name route runs into.
+file name, which is the same wall dqm.golden's name route runs into. A source
+that does not exist yet is created by the first commit, so the four fields are
+worth reading twice: the shape is checked here, but only a human can see that
+the stream is the intended one.
 """
 
 from __future__ import annotations

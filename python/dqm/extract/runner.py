@@ -113,25 +113,33 @@ class Runner:
 
     # -- finding work -----------------------------------------------------
 
-    def sid(self) -> int:
-        """The source this config names, or an error naming what was found.
+    def sid(self) -> Optional[int]:
+        """The source this config names, or None if it has no row yet.
 
-        Not created if absent: `dqmTool commit-value` would create it, but a
-        source invented by a typo in a config is a row nobody can delete, and
-        it would silently collect metrics nothing reads.
+        A source that does not exist is not an error: `dqmTool commit-value`
+        creates whatever sources it needs, when it needs them, so the first
+        commit of a new dataset brings the row into being. Until then nothing
+        is recorded against it and the whole dataset is new, which is what
+        None means to todo().
         """
         process, stream, aggregation, version = self.cfg.source_fields()
         rows = self.reader.sources(process=process, stream=stream,
                                    aggregation=aggregation, version=version,
                                    limit=None)
-        if len(rows) != 1:
+        if len(rows) > 1:
+            # (process, stream, aggregation, version) is the key, so this
+            # should not happen -- but picking one of several rows to diff
+            # dqm.files against would silently decide what counts as done.
             raise DqmConfigError(
                 f"source {self.cfg.source!r} matches {len(rows)} rows in "
-                f"dqm.sources; it must match exactly one. Commit a first "
-                f"value by hand to create it, or fix the config.")
+                f"dqm.sources; it must match at most one.")
+        if rows.empty:
+            LOGGER.info("source %s has no row in dqm.sources yet; the first "
+                        "commit will create it", self.cfg.source)
+            return None
         return int(rows.iloc[0]["sid"])
 
-    def todo(self, sid: int) -> List[str]:
+    def todo(self, sid: Optional[int]) -> List[str]:
         """Dataset files with no metrics recorded for this source.
 
         Oldest first, so a backlog drains in the order the data was taken and
@@ -140,7 +148,11 @@ class Runner:
         from dqm.catalog import dataset_files
 
         names = dataset_files(self.cfg.dataset, newest_first=False)
-        done = set(self.reader.files(sid=sid, limit=None)["filename"].dropna())
+        # No sid means no source row, hence nothing recorded against it and
+        # every file new. Asking dqm.files for sid None would be a query with
+        # no source in it at all.
+        done = (set() if sid is None else
+                set(self.reader.files(sid=sid, limit=None)["filename"].dropna()))
         new = [n for n in names if n not in done]
 
         before = self.cfg.skip_before
@@ -235,11 +247,6 @@ class Runner:
         result = ExtractResult()
         name = os.path.basename(target)
         LOGGER.info("--- %s | one file: %s", self.cfg, name)
-        if self.cfg.commit:
-            # Keep the promise that a source is never invented: dqmTool would
-            # create one, and a single-file run is exactly where a typo in
-            # the config would otherwise slip through.
-            self.sid()
         try:
             self._one(name, result, path=self._locate(target))
         except Exception as exc:
