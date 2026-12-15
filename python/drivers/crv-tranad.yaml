@@ -1,0 +1,90 @@
+# An example, kept in the repository so the shipped evaluators have a
+# worked config to copy. Copy it to the driver's own working directory before
+# running it in earnest.
+#
+# workdir is deliberately not set: it then defaults to the directory holding
+# this file, which is right for a deployment (state and log beside the config)
+# and wrong here, because that directory is a git checkout. Set it explicitly,
+# or copy this file somewhere writable first.
+#
+#   workdir: /exp/mu2e/app/users/CHANGE_ME/dqm-drivers/crv-tranad
+#
+# Needs the `tranad` extra, which pulls mu2e-tranad and torch:
+#
+#   uv pip install "mu2e-dqm[tranad] @ git+https://github.com/Mu2e/DQM@<ref>#subdirectory=python"
+#
+# Without it `tranad` is absent from the registry and this config is refused
+# with `unknown algo 'tranad'`; limits and trends are unaffected.
+
+algo:    tranad
+
+# Part of alarm identity, with algo and sid -- so bump it on every retrain.
+# A new model's findings must not extend the old model's episodes: the score
+# that opened them was computed against different weights.
+config:  crv-tranad-006-001-v1
+
+# crvreco/kpp_crv/file/006-001.
+#
+# The sid and the model have to agree, and this pairing is not decoration.
+# The bundle's inputs are metric names from one source version: the packaged
+# crv_tranad_006-001.pkl was trained on 006-001, and sid 118 is that version.
+# Pointed at sid 114 (004-000) instead, only 3 of its 8 base inputs exist.
+# The evaluator treats that as a configuration error: the first new point
+# raises, naming the missing inputs, and the run stops with exit status 1
+# and the watermark unmoved. --check does not catch it; the first real run does.
+sid:     118
+
+# Report only. Flip to true once the findings have been reviewed -- and copy
+# driver-state.json aside first, since the watermark advances in either mode.
+commit:     false
+
+max_points: 200
+
+# Go-live date: without it the driver walks the whole back history and scores
+# years of points against a model trained on a window of it.
+min_time:   2026-11-18
+
+# No `lookback` here on purpose. For this evaluator it would be ignored: the
+# window belongs to the trained model (n_window, 4 in the packaged bundle) and
+# a config asking for less would starve it of history. build_evaluator says so
+# in the log rather than silently obeying. See base.py's `lookback_fixed`.
+
+log:        driver.log
+log_level:  INFO
+
+pars:
+  # Omit `model` to use the one packaged in mu2e_tranad
+  # (models/crv_tranad_006-001.pkl, trained 2026-11-18 on 4231 rows from runs
+  # 120065-125895). Name a path from `--save-model` for a model of your own;
+  # $MU2E_TRANAD_MODEL overrides the default too.
+  #
+  # model: /exp/mu2e/app/users/CHANGE_ME/tranad/crv_tranad_007-000.pkl
+
+  # tranad scores a point against the n_window before it; drift asks whether
+  # the inputs still look like the training data at all. They answer different
+  # questions and are worth running together: a slow shift in the data shows up
+  # as a run of tranad_outlier findings indistinguishable from a fault, and
+  # training_drift is what says which it is.
+  #
+  # `pca` is the third detector and is deliberately absent here: the packaged
+  # bundle keeps all 9 of its 9 components, so its reconstruction error is
+  # rounding noise, and the evaluator refuses the config rather than report on
+  # it. It needs a retrain with fewer components.
+  detectors: [tranad, drift]
+
+  # warn, not alarm: a model score is evidence that something changed, not a
+  # diagnosis. Raise it once the findings have earned trust.
+  level: warn
+
+  # Multiplies the trained thresholds. Above 1 is fewer findings -- the first
+  # knob to reach for if the rate is too high, before retraining.
+  threshold_scale: 1.0
+
+  # How many metrics are named as causes, worst-reconstructed first. The note
+  # carries their values and errors either way.
+  top_causes: 5
+
+  # Both default to the bundle's own values (50 and 3.0 here), which is what
+  # the drift reference was measured with. Override only with a reason.
+  # drift_window: 50
+  # drift_sigma: 3.0

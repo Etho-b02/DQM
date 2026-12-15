@@ -1,0 +1,54 @@
+# An example, kept in the repository so the shipped evaluators have a
+# worked config to copy. Copy it to the driver's own working directory before
+# running it in earnest.
+#
+# workdir is deliberately not set: it then defaults to the directory holding
+# this file, which is right for a deployment (state and log beside the config)
+# and wrong here, because that directory is a git checkout. Set it explicitly,
+# or copy this file somewhere writable first.
+#
+#   workdir: /exp/mu2e/app/users/CHANGE_ME/dqm-drivers/valnightly-reco-trends
+#
+# trends checker for valNightly/reco (sid=5).
+#
+# Companion to the limits driver in ../valnightly-reco-limits. The two answer
+# different questions and are worth having both:
+#
+#   limits  is the value what we declared it should be?  The band is fixed, so
+#           after a code change it keeps reporting until someone re-derives it.
+#   trends  did the value just change?  The scale comes from the metric's own
+#           recent history, so it reports for about `lookback` points and then
+#           accepts the new level as normal.
+#
+# So a code change shows up in both, saying two different things, as two
+# separate episodes (different algo). That is informative, not redundant.
+#
+# What this source looks like, which is why the thresholds are what they are:
+# the ops metrics (CPU, MEM, DBTIME) vary day to day with the grid, 2-72%
+# spread. The physics metrics are dead flat for weeks and then step to a new
+# level when the code changes -- meanE0 went 28.89 -> 32.78 on 2026-09-04 and
+# has not moved since. Flat history means a robust scale of zero, so rel_min
+# is the gate that matters for them.
+
+algo:    trends
+config:  valnightly-reco-0
+sid:     5
+
+commit:     false
+
+max_points: 200
+min_time:   2026-10-10
+lookback:   20
+
+log:        driver.log
+log_level:  INFO
+
+pars:
+  checks:  [step, drift]
+  # Both gates must trip. n_sigma alone is useless on the physics metrics --
+  # a flat window has zero spread, so any change is infinitely many sigma.
+  n_sigma: 5.0
+  rel_min: 0.05
+  # Say nothing until there is a real window to judge against.
+  min_history: 5
+  level: warn

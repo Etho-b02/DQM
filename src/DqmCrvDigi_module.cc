@@ -13,10 +13,12 @@
 #include "fhiclcpp/types/Atom.h"
 #include "fhiclcpp/types/Table.h"
 
+#include "DQM/inc/DqmCrvConfiguration.hh"
 #include "Offline/CRVConditions/inc/CRVOrdinal.hh"
 #include "Offline/CRVConditions/inc/CRVStatus.hh"
 #include "Offline/CosmicRayShieldGeom/inc/CosmicRayShield.hh"
 #include "Offline/CRVDQM/inc/CRVDigiDQM.hh"
+#include "Offline/CRVDQM/inc/CRVDigiDQMConfig.hh"
 #include "Offline/CRVDQM/inc/CRVDQMLayout.hh"
 #include "Offline/DQMHelpers/inc/DQMHistSetConfig.hh"
 #include "Offline/GeometryService/inc/GeomHandle.hh"
@@ -40,8 +42,13 @@ class DqmCrvDigi : public art::EDAnalyzer {
         Name("statusTag"),
         Comment("CrvStatus collection, the window clock (EWT); empty for MC, which has none"),
         art::InputTag()};
-    fhicl::Table<DQMClientFhicl> dqm{
-        Name("dqm"), Comment("CRVDigiDQM configuration; see Offline/CRVDQM/fcl/prolog.fcl")};
+    fhicl::Atom<std::string> configuration{
+        Name("configuration"),
+        Comment("CRVDQMRun1 configuration to book (run1a or extracted); must match the geometry"),
+        "run1a"};
+    fhicl::Table<CRVDigiDQMFhicl> dqm{
+        Name("dqm"),
+        Comment("CRVDigiDQM configuration (hists, dtPairs); see Offline/CRVDQM/fcl/prolog.fcl")};
     fhicl::Atom<std::string> catalogueFile{
         Name("catalogueFile"),
         Comment("write the histogram catalogue (name, type, axes) here at end of job; empty skips it"),
@@ -69,7 +76,14 @@ class DqmCrvDigi : public art::EDAnalyzer {
 
 DqmCrvDigi::DqmCrvDigi(const Parameters& conf) :
     art::EDAnalyzer(conf), _digiTag(conf().digiTag()), _statusTag(conf().statusTag()),
-    _catalogueFile(conf().catalogueFile()), _dqm(toConfig(conf().dqm().hists())) {}
+    _catalogueFile(conf().catalogueFile()),
+    _dqm(toConfig(conf().dqm().hists()), crvDqmConfiguration(conf().configuration()),
+         toDtPairs(conf().dqm())) {
+  consumes<CrvDigiCollection>(_digiTag);
+  if (!_statusTag.empty()) {
+    consumes<CrvStatusCollection>(_statusTag);
+  }
+}
 
 void DqmCrvDigi::beginJob() {
   art::ServiceHandle<art::TFileService> tfs;
@@ -92,6 +106,7 @@ void DqmCrvDigi::analyze(const art::Event& event) {
     _layoutRun = event.run();
     GeomHandle<CosmicRayShield> crs;
     const int configuration = CRVDQMLayout::configuration(*crs);
+    checkCrvDqmConfiguration(_dqm.configuration(), configuration);
     _dqm.SetConfiguration(configuration, CRVDQMLayout::channelToSector(
                                              *crs, configuration, &_sipmStatus.get(event.id())));
     std::vector<CRVDigiDQM::FebTopology> topology;

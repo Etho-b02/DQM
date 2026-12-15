@@ -35,6 +35,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, Mapping, Optional, Sequence, Tuple
 
+from dqm.bands import has_run
 from dqm.errors import DqmConfigError, DqmError
 from dqm.schema import ALARM_LEVEL_NAMES
 
@@ -65,22 +66,6 @@ class DqmEvaluateError(DqmError):
 # rather than a bare 1 that the reader has to look up.
 LEVEL_NAMES: Tuple[str, ...] = ALARM_LEVEL_NAMES
 LEVELS: Dict[str, int] = {name: i for i, name in enumerate(LEVEL_NAMES)}
-
-
-def has_run(run: Optional[int]) -> bool:
-    """True if this run number carries information.
-
-    Run 0 never identifies real Mu2e data or simulation, so a stored 0 means
-    "no run here" exactly as NULL does.  A day-aggregation source stores 0 for
-    every one of its intervals and keeps its real position in the timestamps.
-
-    Treating 0 as a run was a silent and expensive mistake: every interval of
-    such a source compared equal, so no point was ever "before" another, and
-    an evaluator with a lookback received an empty history on every single
-    point -- returning nothing, reporting nothing, and looking for all the
-    world like a clean source.
-    """
-    return run is not None and run != 0
 
 
 @dataclass(frozen=True)
@@ -137,6 +122,12 @@ class Point:
     # Metric names, for logging and for an algorithm configured by name rather
     # than by vid.  Not every caller fills this in.
     names: Mapping[int, str] = field(default_factory=dict)
+    # The lowest and highest nid among this point's measurements: the stretch
+    # of the watermark this point accounts for.  The driver needs them to stop
+    # the watermark short of a point it could not finish.  None for a point
+    # built by hand rather than from database rows.
+    min_nid: Optional[int] = None
+    max_nid: Optional[int] = None
 
     def __contains__(self, vid: int) -> bool:
         return vid in self.measurements
@@ -253,6 +244,15 @@ class Evaluator(ABC):
     #: Zero means it looks only at the point in front of it, and `history`
     #: will be empty.
     lookback: int = 0
+
+    #: True if `lookback` is a requirement of the algorithm rather than a
+    #: preference, so a config may not change it.  Set this when the value is
+    #: derived in configure() from something the algorithm cannot work
+    #: without -- a trained model's window, say.  A config that asks for less
+    #: would otherwise be obeyed, leaving the algorithm permanently short of
+    #: history: it would skip every point and report nothing, which looks
+    #: exactly like a clean source.  See dqm.evaluate.config.build_evaluator.
+    lookback_fixed: bool = False
 
     def __init__(self, config: str, sid: int, pars: Optional[Mapping[str, Any]] = None):
         if not self.algo:

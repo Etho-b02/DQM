@@ -58,6 +58,12 @@ def _registry() -> Dict[str, type]:
         out[TrendsEvaluator.algo] = TrendsEvaluator
     except ImportError:
         pass
+    try:  # needs mu2e-tranad, the tranad extra (torch only once a TranAD model is built)
+        from dqm.evaluate.tranad import TranADEvaluator
+
+        out[TranADEvaluator.algo] = TranADEvaluator
+    except ImportError as exc:
+        LOGGER.debug("tranad evaluator unavailable: %s", exc)
     return out
 
 
@@ -245,7 +251,17 @@ def build_evaluator(cfg: DriverConfig):
         raise DqmConfigError(f"unknown algo {cfg.algo!r}; known: {sorted(known)}")
     evaluator = cls(config=cfg.config, sid=cfg.sid, pars=cfg.pars)
     if cfg.lookback is not None:
-        # A config may ask for more or less history than the algorithm's
-        # default; the algorithm still decides what to do with it.
-        evaluator.lookback = cfg.lookback
+        if getattr(evaluator, "lookback_fixed", False):
+            # The algorithm's lookback is a requirement, not a preference --
+            # honouring the config here would starve it of history and it
+            # would silently judge nothing.  Said out loud, because a config
+            # setting that is quietly ignored is its own kind of trap.
+            LOGGER.warning(
+                "%s: ignoring lookback=%s from the config -- %s fixes its own "
+                "lookback at %s", cfg.source or cfg.algo, cfg.lookback,
+                cfg.algo, evaluator.lookback)
+        else:
+            # A config may ask for more or less history than the algorithm's
+            # default; the algorithm still decides what to do with it.
+            evaluator.lookback = cfg.lookback
     return evaluator

@@ -1,0 +1,42 @@
+# An example, kept in the repository so the shipped evaluators have a
+# worked config to copy. Copy it to the driver's own working directory before
+# running it in earnest.
+#
+# workdir is deliberately not set: it then defaults to the directory holding
+# this file, which is right for a deployment (state and log beside the config)
+# and wrong here, because that directory is a git checkout. Set it explicitly,
+# or copy this file somewhere writable first.
+#
+#   workdir: /exp/mu2e/app/users/CHANGE_ME/dqm-drivers/valnightly-reco-limits
+#
+# limits checker for valNightly/reco (sid=5).
+#
+# One driver, one evaluator, one working directory, one cron entry. The state
+# file and the log live beside this config.
+#
+# min_time matches the interval of validity of the limits themselves
+# (committed 2026-10-16 with start_time 2026-10-10, end infinity). Without it
+# the driver would examine all 1537 historical points, find no band in force
+# for any of them, and log a line about it each time.
+
+algo:    limits
+config:  valnightly-reco-0
+sid:     5
+
+# Report only. Flip to true to write alarms -- back up driver-state.json
+# first, since the watermark advances in either mode.
+commit:     false
+
+max_points: 200
+min_time:   2026-10-10
+
+log:        driver.log
+log_level:  INFO
+
+pars:
+  # Each band carries its own alarmcode (1 for ops, 2 for physics), which
+  # wins over this; it applies only to a band committed with alarmcode 0.
+  level: alarm
+  # Bands were derived from the values themselves, not from their errors, so
+  # widening by sigma would make them inconsistent with how they were set.
+  use_sigma: false

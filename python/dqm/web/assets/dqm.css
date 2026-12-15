@@ -44,3 +44,38 @@ input[type="text"]:focus {
   border-color: #1f77b4;
   box-shadow: 0 0 0 2px rgba(31, 119, 180, 0.15);
 }
+
+/* Reports tab: the list down the left, and the report body beside it.
+ *
+ * The selected entry's background is set inline by the callback, which wins
+ * over :hover, so hovering the open report leaves it marked as open.
+ */
+.dqm-report-item:hover {
+  background: #f5f7fa;
+}
+
+/* A report body is markdown an agent wrote, often with tables of numbers and
+ * pasted tool output. Code scrolls sideways rather than widening the panel. */
+.dqm-report-body pre {
+  background: #f6f8fa;
+  padding: 0.6rem;
+  border-radius: 4px;
+  overflow-x: auto;
+  font-size: 0.85rem;
+}
+
+.dqm-report-body code {
+  font-size: 0.85rem;
+}
+
+.dqm-report-body table {
+  border-collapse: collapse;
+  margin: 0.5rem 0;
+}
+
+.dqm-report-body th,
+.dqm-report-body td {
+  border: 1px solid #ddd;
+  padding: 0.25rem 0.5rem;
+  text-align: left;
+}

@@ -11,6 +11,7 @@ physics:
 {
   producers : {}
   analyzers : {
+<<<<<<< HEAD
    dqmStm   :
    {
      module_type         : DqmStm
@@ -22,6 +23,23 @@ physics:
      zsLaBrTag           : "makeSTMDigis:zsLaBr"
      HPGefragSummaryTag  : "makeSTMDigis:stmFragSummaryHPGe"
      LaBrfragSummaryTag  : "makeSTMDigis:stmFragSummaryLaBr"
+=======
+   # The input must come from STMDigisFromFragments with the raw and
+   # zero-suppressed waveforms saved (saveRawWaveforms* and
+   # saveZSWaveforms*, both off by default); otherwise set those tags to "".
+   dqmStm : {
+     module_type : DqmStm
+     phHPGeTag: "makeSTMDigis:phHPGe"
+     phLaBrTag: "makeSTMDigis:phLaBr"
+     rawHPGeTag: "makeSTMDigis:rawHPGe"
+     rawLaBrTag: "makeSTMDigis:rawLaBr"
+     zsHPGeTag: "makeSTMDigis:zsHPGe"
+     zsLaBrTag: "makeSTMDigis:zsLaBr"
+     HPGefragSummaryTag: "makeSTMDigis:stmFragSummaryHPGe"
+     LaBrfragSummaryTag: "makeSTMDigis:stmFragSummaryLaBr"
+
+     digiTag : makeSTMDigis
+>>>>>>> mu2e/main
 
      HPGeSlope           : 0.374 // KeV per ADC
      HPGeIntercept       : 1.063 // KeV

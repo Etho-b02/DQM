@@ -1,0 +1,5 @@
+# Runtime state, if someone runs a driver from this directory rather than
+# copying the config out first. The configs here are examples; a real
+# deployment keeps its state in its own working directory.
+driver-state.json
+*.log

@@ -25,30 +25,13 @@ import logging
 from dataclasses import replace
 from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
-from dqm.evaluate.base import Limit, Measurement, Point, has_run
+from dqm.bands import (as_int as _as_int, as_time as _time, has_run,
+                       in_force, newest_first)
+from dqm.evaluate.base import Limit, Measurement, Point
 
 LOGGER = logging.getLogger("dqm.evaluate.points")
 
 __all__ = ["load_points", "load_history", "new_points", "History"]
-
-
-def _as_int(value) -> Optional[int]:
-    """None for a missing value, int otherwise.
-
-    Needed because an integer column that is NULL anywhere arrives from pandas
-    as a float, and 125205.0 in a log line or an SQL literal is wrong.
-    """
-    if value is None:
-        return None
-    try:
-        if value != value:  # NaN
-            return None
-    except TypeError:
-        pass
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def _as_float(value) -> Optional[float]:
@@ -61,101 +44,25 @@ def _as_float(value) -> Optional[float]:
     return None if f != f else f
 
 
-def _time(value):
-    if value is None:
-        return None
-    try:
-        if value != value:
-            return None
-    except TypeError:
-        pass
-    # '-infinity' is how an interval with no time range is stored; it is not a
-    # date and must not be handed to an algorithm as one.
-    if str(value).startswith("-inf") or str(value).startswith("inf"):
-        return None
-    return value
+def _resolve_limits(bands, point: Point) -> Dict[int, Limit]:
+    """The band in force for each metric at this point, as Limits.
 
-
-def _covers(band, point: Point) -> bool:
-    """True if this limit's interval of validity contains the point.
-
-    By run when both have runs, otherwise by time.  A limit's interval is
-    typically open-ended -- 999999:999999 as the end run -- which is what
-    makes it an interval of validity rather than an annotation on one point.
+    The rule itself is in dqm.bands, shared with the display so that the band
+    drawn on a timeline is the band an alarm was judged against.  This is only
+    the adapter from a row to a Limit.
     """
-    b_start_run = _as_int(getattr(band, "start_run", None))
-    # Both sides need a real run.  Run 0 means "no run" (see has_run), and
-    # comparing 0 against 0 made every band cover every point of a
-    # day-aggregation source while its time range went unread.
-    if has_run(b_start_run) and point.has_runs:
-        b_end_run = _as_int(getattr(band, "end_run", None))
-        lo = (b_start_run, _as_int(getattr(band, "start_subrun", None)) or 0)
-        here = (point.start_run, point.start_subrun or 0)
-        if here < lo:
-            return False
-        if not has_run(b_end_run):
-            return True  # open-ended
-        hi = (b_end_run, _as_int(getattr(band, "end_subrun", None)) or 0)
-        return here <= hi
-
-    b_start = _time(getattr(band, "start_time", None))
-    if b_start is not None and point.start_time is not None:
-        if point.start_time < b_start:
-            return False
-        b_end = _time(getattr(band, "end_time", None))
-        return b_end is None or point.start_time <= b_end
-
-    # Neither comparison is possible -- a limit with no range cannot be shown
-    # to apply, and guessing that it does would silently alarm on the wrong
-    # band.
-    return False
-
-
-def _resolve_limits(limits, point: Point) -> Dict[int, Limit]:
-    """The band in force for each metric at this point.
-
-    dqm.limits is keyed per interval, but the intervals are intervals of
-    validity: a band set at run 2112 with no end run governs every later run
-    until a newer band supersedes it.  No interval in this database carries
-    both a limit and a measurement, so matching on iid finds nothing ever.
-
-    So: of the bands whose range covers this point, take the one committed
-    most recently -- highest lid, lid being a sequence and therefore commit
-    order.  Re-stating a band for a new run range is how a limit is changed,
-    and the newest statement is the one that counts.
-    """
-    out: Dict[int, Limit] = {}
-    if limits is None or len(limits) == 0:
-        return out
-    for row in limits:
-        vid = _as_int(getattr(row, "vid", None))
-        if vid is None or vid in out:
-            # Rows arrive newest-commit-first, so the first match for a vid is
-            # the one in force and later ones are superseded.
-            continue
-        if not _covers(row, point):
-            continue
-        out[vid] = Limit(
+    found = in_force(bands, run=point.start_run, subrun=point.start_subrun,
+                     time=point.start_time)
+    return {
+        vid: Limit(
             vid=vid,
             llimit=_as_float(getattr(row, "llimit", None)),
             ulimit=_as_float(getattr(row, "ulimit", None)),
             sigma=_as_float(getattr(row, "sigma", None)),
             alarmcode=_as_int(getattr(row, "alarmcode", None)) or 0,
         )
-    return out
-
-
-def _limit_rows(limits):
-    """Limit rows as a list, newest commit first.
-
-    Sorted once here rather than per point: a source may have hundreds of
-    bands and thousands of points.
-    """
-    if limits is None or limits.empty:
-        return []
-    ordered = limits.sort_values("lid", ascending=False) if "lid" in limits.columns \
-        else limits
-    return list(ordered.itertuples())
+        for vid, row in found.items()
+    }
 
 
 def _build(numbers, limits, names: Mapping[int, str]) -> List[Point]:
@@ -164,7 +71,7 @@ def _build(numbers, limits, names: Mapping[int, str]) -> List[Point]:
     for row in numbers.itertuples():
         by_iid.setdefault(int(row.iid), []).append(row)
 
-    bands = _limit_rows(limits)
+    bands = newest_first(limits)
 
     points: List[Point] = []
     for iid, rows in by_iid.items():
@@ -178,6 +85,8 @@ def _build(numbers, limits, names: Mapping[int, str]) -> List[Point]:
             )
             for r in rows
         }
+        nids = [n for n in (_as_int(getattr(r, "nid", None)) for r in rows)
+                if n is not None]
         bare = Point(
             iid=iid,
             sid=int(first.sid),
@@ -189,6 +98,8 @@ def _build(numbers, limits, names: Mapping[int, str]) -> List[Point]:
             end_time=_time(getattr(first, "end_time", None)),
             measurements=measurements,
             names=names,
+            min_nid=min(nids) if nids else None,
+            max_nid=max(nids) if nids else None,
         )
         # Which band applies depends on where the point sits, so it can only
         # be resolved once the point's range is known.
@@ -196,13 +107,33 @@ def _build(numbers, limits, names: Mapping[int, str]) -> List[Point]:
     return points
 
 
+# A read that fails is not a read that found nothing.  DqmReader returns an
+# empty frame when there is nothing to find -- a source with no limits, say --
+# and raises (QueryEngineError) only when the query itself failed.  The reads
+# below used to catch that and carry on with nothing, so every point was
+# judged against no band, counted clean, and the watermark moved past it for
+# good.  They now log what failed and let it propagate: the driver records
+# the run as failed and leaves the watermark alone, so the next run retries.
+
+
+def _read_limits(reader, sid: int):
+    """Every limit band for this source; an empty frame if none are set."""
+    try:
+        return reader.limits(sid=sid, limit=None)
+    except Exception as exc:
+        LOGGER.warning("could not read limits for sid=%s: %s: %s",
+                       sid, type(exc).__name__, exc)
+        raise
+
+
 def _metric_names(reader, sid: int) -> Dict[int, str]:
     """vid -> "groupx/subgroup/namex", for logging and name-based config."""
     try:
         df = reader.values_for_source(sid)
-    except Exception:
-        LOGGER.debug("could not read metric names for sid=%s", sid, exc_info=True)
-        return {}
+    except Exception as exc:
+        LOGGER.warning("could not read metric names for sid=%s: %s: %s",
+                       sid, type(exc).__name__, exc)
+        raise
     return {
         int(r.vid): f"{r.groupx}/{r.subgroup}/{r.namex}" for r in df.itertuples()
     }
@@ -216,15 +147,18 @@ def _with_geometry(reader, sid: int, rows):
     start_run_x / start_run_y and the geometry was then silently lost, every
     point arriving with no run number.  Only merge when the columns really are
     missing, so this keeps working whichever way the reader behaves.
+
+    A point with no range cannot be matched to any band, so a failed read
+    here propagates rather than returning rows that would all pass.
     """
     if "start_run" in rows.columns or "start_time" in rows.columns:
         return rows
     try:
         intervals = reader.intervals(sid=sid, limit=None)
-    except Exception:
-        LOGGER.warning("could not attach interval ranges for sid=%s", sid,
-                       exc_info=True)
-        return rows
+    except Exception as exc:
+        LOGGER.warning("could not attach interval ranges for sid=%s: %s: %s",
+                       sid, type(exc).__name__, exc)
+        raise
     drop = [c for c in ("sid",) if c in intervals.columns]
     return rows.merge(intervals.drop(columns=drop), on="iid", how="left")
 
@@ -331,12 +265,7 @@ def new_points(
 
     chosen = _with_geometry(reader, sid, chosen)
 
-    limits = None
-    if with_limits:
-        try:
-            limits = reader.limits(sid=sid, limit=None)
-        except Exception:
-            LOGGER.debug("no limits available for sid=%s", sid, exc_info=True)
+    limits = _read_limits(reader, sid) if with_limits else None
 
     points = _build(chosen, limits, _metric_names(reader, sid))
     rank = {iid: i for i, iid in enumerate(iids)}
@@ -404,12 +333,7 @@ def load_history(
         return []
 
     chosen = merged[merged["iid"].isin(wanted)]
-    limits = None
-    if with_limits:
-        try:
-            limits = reader.limits(sid=sid, limit=None)
-        except Exception:
-            pass
+    limits = _read_limits(reader, sid) if with_limits else None
     points = _build(chosen, limits, before.names)
     rank = {iid: i for i, iid in enumerate(wanted)}
     points.sort(key=lambda p: rank.get(p.iid, 0))
@@ -425,11 +349,7 @@ def load_points(reader, sid: int, iids: Sequence[int]) -> List[Point]:
     if chosen.empty:
         return []
     chosen = _with_geometry(reader, sid, chosen)
-    try:
-        limits = reader.limits(sid=sid, limit=None)
-    except Exception:
-        limits = None
-    return _build(chosen, limits, _metric_names(reader, sid))
+    return _build(chosen, _read_limits(reader, sid), _metric_names(reader, sid))
 
 
 class History:
@@ -452,12 +372,7 @@ class History:
         self._names = _metric_names(reader, sid)
         numbers = reader.numbers(sid=sid, limit=None)
         self._rows = _with_geometry(reader, sid, numbers) if not numbers.empty else numbers
-        self._bands = None
-        if with_limits:
-            try:
-                self._bands = reader.limits(sid=sid, limit=None)
-            except Exception:
-                LOGGER.debug("no limits for sid=%s", sid, exc_info=True)
+        self._bands = _read_limits(reader, sid) if with_limits else None
         self._order = self._build_order()
 
     def _build_order(self):

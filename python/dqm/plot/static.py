@@ -147,10 +147,10 @@ def _draw(fig, ax, spec: PlotSpec, show_xlabel: bool = True) -> None:
                         elinewidth=1, capsize=0)
         elif trace.style == "fill":
             ax.stairs(values, edges, fill=True, color=color, label=label,
-                      alpha=trace.alpha * 0.6)
+                      alpha=trace.alpha * 0.6, linewidth=1.0 * trace.weight)
         else:  # "step"
             ax.stairs(values, edges, color=color, label=label,
-                      alpha=trace.alpha, linewidth=1.4)
+                      alpha=trace.alpha, linewidth=1.4 * trace.weight)
 
     for k, strace in enumerate(spec.series):
         x, y, err = strace.arrays()
@@ -223,6 +223,15 @@ def _draw(fig, ax, spec: PlotSpec, show_xlabel: bool = True) -> None:
         ax.set_xlim(*spec.xlim)
     if spec.ylim:
         ax.set_ylim(*spec.ylim)
+    if spec.xticks is not None:
+        # After set_xlim, which would otherwise re-choose the locator. Both
+        # renderers honour these so an exported run-mode timeline carries the
+        # same axis as the browser's -- matplotlib's default would write
+        # 125908 as an offset plus a small number, which is the same
+        # unreadability as plotly's "125.908k" by another route.
+        vals, text = spec.xticks
+        ax.set_xticks(list(vals))
+        ax.set_xticklabels(list(text))
     has_labels = (any(t.label for t in spec.traces)
                   or any(s_.label for s_ in spec.series)
                   or any(f.label for f in spec.fits))

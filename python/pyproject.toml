@@ -67,19 +67,42 @@ hist = [
 fit = [
   "lmfit>=1.2"
 ]
+# The extractor: reads histogram files, writes metrics through dqmTool. Needs
+# uproot for the files and metacat for the dataset, but not ROOT and not a
+# Muse environment -- only the commit does, and that is a subprocess.
+extract = [
+  "mu2e-dqm[hist,catalog]",
+  "PyYAML>=6.0"
+]
 # The driver and evaluators: YAML config, and the reader for metrics.
 evaluate = [
   "mu2e-dqm",
   "PyYAML>=6.0"
+]
+# The tranad evaluator (dqm/evaluate/tranad.py): TranAD anomaly detection on
+# DQM timelines. The model, its training pipeline and torch come from
+# mu2e-tranad; the evaluator loads the bundles that pipeline saves.
+#
+# Pinned to a tag, not the default branch. The bundle layout is a contract
+# between the two repositories -- the training side writes it, tranad.py reads
+# it -- so an unpinned dependency lets a rebuild pick up a loader and a format
+# that were never tested together. Bump deliberately when adopting a retrain.
+tranad = [
+  "mu2e-dqm[evaluate]",
+  "mu2e-tranad @ git+https://github.com/Mu2e/mu2e-tranad.git@v1.0.0"
 ]
 # Finding files through metacat, and turning a Mu2e file name into a path.
 # mu2e-mdh is requested WITHOUT its [full] extra: that extra pins rucio and
 # data-dispatcher, a heavy install this does not need. Everything used here is
 # in mdh_names, which the base install provides and which imports nothing
 # beyond the standard library -- see dqm/catalog.py.
+#
+# Pinned to a tag for the same reason as mu2e-tranad above: the path mdh
+# derives from a file name is a convention this package depends on, and
+# tracking a branch lets a rebuild change it without anyone choosing to.
 catalog = [
   "metacat>=3.40",
-  "mu2e-mdh @ git+https://github.com/Mu2e/mdh"
+  "mu2e-mdh @ git+https://github.com/Mu2e/mdh@v01_12_01"
 ]
 # Rendering: plotly for the browser, matplotlib+mplhep for report images.
 plot = [
@@ -88,11 +111,15 @@ plot = [
   "mplhep>=0.3"
 ]
 # The single Dash application, which needs all of the above plus a production
-# WSGI server -- dash's own app.run is a development server only.
+# WSGI server -- dash's own app.run is a development server only. psycopg is
+# for the Reports tab, which reads the agentlog database directly -- the same
+# pair agentlog-mcp uses, whose bundled libpq does the Kerberos (GSSAPI) login.
 web = [
   "mu2e-dqm[hist,fit,plot,catalog]",
   "dash>=3.0",
-  "gunicorn>=21.0"
+  "gunicorn>=21.0",
+  "psycopg[binary]>=3.1",
+  "psycopg_pool>=3.2"
 ]
 # Everything, for a development checkout.
 all = [
@@ -106,6 +133,7 @@ Homepage = "https://github.com/Mu2e/DQM"
 dqm-reader = "dqm.reader.cli:main"
 dqm-web = "dqm.web.cli:main"
 dqm-driver = "dqm.evaluate.cli:main"
+dqm-extract = "dqm.extract.cli:main"
 
 # This directory also holds standalone analysis and plotting scripts that are
 # run from a checkout and are not part of the installable package. Naming the

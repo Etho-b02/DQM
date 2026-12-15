@@ -34,6 +34,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import dash
 from dash import ALL, Input, Output, State, dcc, html
 
+from dqm.bands import as_int, in_force, newest_first
 from dqm.plot import PlotSpec, to_plotly_grid
 from dqm.plot.spec import PALETTE
 from dqm.schema import CODE_VALUES
@@ -140,6 +141,132 @@ def _parse_window(raw, mode: str) -> Tuple[Optional[float], str]:
     if value > ceiling:
         return None, f"{value:g} {unit} is beyond the data; the maximum is {ceiling:,}."
     return value, ""
+
+
+def _window_for_mode(mode, current) -> Tuple[str, str, str]:
+    """The window field's label, placeholder and value after the user changes
+    the x axis by hand.
+
+    The value resets to that mode's default rather than carrying over:
+    365 is a sensible number of days and an unhelpful number of runs, and
+    silently reinterpreting the same number in a different unit is how a
+    plot ends up showing something other than what was asked for. A
+    deliberately blank field is preserved -- "everything" means the same
+    in both modes.
+
+    Not used when a dashboard sets the mode: a dashboard sets its own window.
+    """
+    spec = MODES.get(mode, MODES["time"])
+    if current is not None and str(current).strip() == "":
+        return spec["label"], spec["default"], ""
+    return spec["label"], spec["default"], spec["default"]
+
+
+# How much of the gap between run N and run N+1 the subruns of run N occupy.
+# Short of 1.0 so there is a visible gutter before the next run's tick and a
+# point can never land on it: a subrun at the top of its run must not be
+# mistaken for the start of the next one.
+RUN_SLOT = 0.85
+
+
+def _subrun_bounds(frames, run_col: str = "start_run",
+                   sub_col: str = "start_subrun") -> Dict[int, Tuple[int, int]]:
+    """The lowest and highest subrun of each run, across every panel.
+
+    Across every panel, not per panel, and that is the whole point: the
+    panels share one x axis, so a vertical line through the stack has to mean
+    one subrun. Normalising each panel by its own frame would place the same
+    (run, subrun) at different x in two panels whenever they hold different
+    subruns -- which is exactly what happens when one metric is missing from
+    some files -- and the panels would quietly stop lining up.
+    """
+    bounds: Dict[int, Tuple[int, int]] = {}
+    for frame in frames:
+        if frame is None or frame.empty:
+            continue
+        if run_col not in frame.columns or sub_col not in frame.columns:
+            continue
+        for run, sub in zip(frame[run_col], frame[sub_col]):
+            run, sub = as_int(run), as_int(sub)
+            if run is None or sub is None:
+                continue
+            lo, hi = bounds.get(run, (sub, sub))
+            bounds[run] = (min(lo, sub), max(hi, sub))
+    return bounds
+
+
+def _spread(run, subrun, bounds: Dict[int, Tuple[int, int]]) -> Optional[float]:
+    """Where a (run, subrun) sits on a run axis.
+
+    A run occupies the interval [N, N+RUN_SLOT], its earliest subrun on the
+    tick itself -- so a tick reads as "run N starts here" -- and the rest
+    spread in proportion to subrun number. Proportion rather than rank so a
+    gap in the subruns shows as a gap, which is information: a file missing
+    from the middle of a run is worth seeing.
+
+    A run with a single subrun sits on its tick. None when the point cannot
+    be placed, which a caller drops rather than plotting at a guess.
+    """
+    run, subrun = as_int(run), as_int(subrun)
+    if run is None:
+        return None
+    lo, hi = bounds.get(run, (None, None))
+    if lo is None or subrun is None or hi == lo:
+        return float(run)
+    return run + RUN_SLOT * (subrun - lo) / (hi - lo)
+
+
+def _run_ticks(bounds: Dict[int, Tuple[int, int]], most: int = 12):
+    """Tick positions and labels for a run axis: the runs themselves.
+
+    Run numbers are 6-digit integers and are written out in full, so the
+    labels are the only thing on the axis and they are never a rounded or
+    SI-abbreviated version of a run that does not exist. Thinned when there
+    are more runs than will fit, since every run still gets a tick mark from
+    its own points.
+    """
+    runs = sorted(bounds)
+    if not runs:
+        return None
+    step = max(1, -(-len(runs) // most))  # ceiling division
+    shown = runs[::step]
+    return [float(r) for r in shown], [str(r) for r in shown]
+
+
+def _band_steps(ordered, key: str, vid: int, bands) -> Tuple[List, List]:
+    """The llimit and ulimit staircases across a metric's points.
+
+    A limit is not one number for the whole panel: committing a new band is
+    how a limit is changed, so the band in force steps partway along. Each
+    point is resolved where it sits -- by the same rule the evaluator judged
+    it by, so the drawn band is the one that did or did not alarm.
+
+    An x is repeated at each change to give the riser, since `lines` joins its
+    points directly and would otherwise slope between two bands as though the
+    limit had drifted.
+    """
+    lo: List[Tuple[Any, float]] = []
+    hi: List[Tuple[Any, float]] = []
+    previous = None
+    for point in ordered.itertuples():
+        band = in_force(bands,
+                        run=getattr(point, "start_run", None),
+                        subrun=getattr(point, "start_subrun", None),
+                        time=getattr(point, "start_time", None)).get(vid)
+        if band is None:
+            # No band covers this point; leave a hole rather than stretching
+            # a neighbouring band over it.
+            previous = None
+            continue
+        here = (float(band.llimit), float(band.ulimit))
+        x = getattr(point, key)
+        if previous is not None and here != previous:
+            lo.append((x, previous[0]))
+            hi.append((x, previous[1]))
+        lo.append((x, here[0]))
+        hi.append((x, here[1]))
+        previous = here
+    return lo, hi
 
 
 def _swatch(index: int) -> Any:
@@ -363,6 +490,24 @@ def layout() -> Any:
 
 
 
+def _report_href(ext: str, qs: str) -> str:
+    """A link to a static export, as the browser must ask for it.
+
+    Dash's get_relative_path prepends requests_pathname_prefix -- the path the
+    browser uses, which behind a proxy is not the path this process serves on.
+    A bare "/report/..." was correct only when the app sat at a hostname root;
+    under a proxy path it pointed outside the app and 404ed.
+    """
+    try:
+        import dash
+
+        return dash.get_relative_path(f"/report/timeline.{ext}") + qs
+    except Exception:
+        # get_relative_path needs an app context; fall back to the bare path,
+        # which is right whenever there is no prefix.
+        return f"/report/timeline.{ext}{qs}"
+
+
 def register(app) -> None:
     @app.callback(
         Output({"type": PREFIX + "vid", "index": ALL}, "options"),
@@ -373,13 +518,18 @@ def register(app) -> None:
         Output(ID(PREFIX, "window"), "value"),
         Output(ID(PREFIX, "opts"), "value"),
         Output(ID(PREFIX, "dashboard-note"), "children"),
+        Output(ID(PREFIX, "window-label"), "children"),
+        Output(ID(PREFIX, "window"), "placeholder"),
         Input({"type": PREFIX + "sid", "index": ALL}, "value"),
         Input(ID(PREFIX, "dashboard"), "value"),
+        Input(ID(PREFIX, "mode"), "value"),
         State({"type": PREFIX + "vid", "index": ALL}, "value"),
+        State(ID(PREFIX, "window"), "value"),
     )
-    def _fill_rows(sids, dashboard_name, vids):
-        """Keep each row's metric list in step with its source, and apply a
-        dashboard when one is chosen.
+    def _fill_rows(sids, dashboard_name, mode_now, vids, window_now):
+        """Keep each row's metric list in step with its source, apply a
+        dashboard when one is chosen, and relabel the window when the x axis
+        is changed by hand.
 
         These are one callback rather than two on purpose. Applying a
         dashboard sets both the source and the metric of every row; if a
@@ -387,6 +537,17 @@ def register(app) -> None:
         fire it in parallel and it would reset the metric to that source's
         first -- discarding exactly the choice the dashboard was expressing.
         One callback decides both, so there is no race to lose.
+
+        The window field is owned here for the same reason. A separate
+        callback that reset the window whenever the mode changed also fired
+        when a dashboard set the mode -- Dash fires a callback for every
+        property another callback returns, changed or not -- and put the mode
+        default back over the dashboard's window (365 days instead of 90).
+        Two writers of one property are also an error under --debug, which
+        stops every callback in the app. Here the trigger says which it was:
+        a dashboard sets its own window, a hand-made mode change resets it.
+        Dash does not re-fire a callback because of its own output, so the
+        mode this callback sets does not come back as a mode change.
 
         It also means a source change recomputes every row's options rather
         than just its own. The lookup is cached, so that costs nothing.
@@ -397,13 +558,21 @@ def register(app) -> None:
         n = len(sids)
         keep_sids = [dash.no_update] * n
         note = ""
+        label = placeholder = dash.no_update
+
+        if triggered == ID(PREFIX, "mode"):
+            label, placeholder, window = _window_for_mode(mode_now, window_now)
+            return ([dash.no_update] * n, [dash.no_update] * n, keep_sids,
+                    dash.no_update, dash.no_update, window, dash.no_update,
+                    dash.no_update, label, placeholder)
 
         if by_dashboard and dashboard_name:
             board = DASHBOARDS_BY_NAME.get(dashboard_name)
             if board is None:
                 return ([dash.no_update] * n, [dash.no_update] * n, keep_sids,
                         dash.no_update, dash.no_update, dash.no_update,
-                        dash.no_update, f"unknown dashboard {dashboard_name!r}")
+                        dash.no_update, f"unknown dashboard {dashboard_name!r}",
+                        label, placeholder)
 
             r = reader()
             pairs, problems = [], []
@@ -418,7 +587,8 @@ def register(app) -> None:
                 return ([dash.no_update] * n, [dash.no_update] * n, keep_sids,
                         dash.no_update, dash.no_update, dash.no_update,
                         dash.no_update,
-                        "This dashboard has no usable series: " + "; ".join(problems))
+                        "This dashboard has no usable series: " + "; ".join(problems),
+                        label, placeholder)
 
             if len(pairs) > n:
                 problems.append(
@@ -435,6 +605,8 @@ def register(app) -> None:
             count = len(pairs)
             mode = board.mode
             window = board.window_text
+            spec = MODES.get(mode, MODES["time"])
+            label, placeholder = spec["label"], spec["default"]
             opts = list(board.options)
             note = "; ".join(problems)
         else:
@@ -466,7 +638,8 @@ def register(app) -> None:
             else:
                 values.append(None)
 
-        return options, values, keep_sids, count, mode, window, opts, note
+        return (options, values, keep_sids, count, mode, window, opts, note,
+                label, placeholder)
 
     @app.callback(
         [Output(ID(PREFIX, f"row-{i}"), "style") for i in range(MAX_SERIES)],
@@ -485,28 +658,6 @@ def register(app) -> None:
             {**base, "display": "flex" if i < count else "none"}
             for i in range(MAX_SERIES)
         ]
-
-    @app.callback(
-        Output(ID(PREFIX, "window-label"), "children"),
-        Output(ID(PREFIX, "window"), "placeholder"),
-        Output(ID(PREFIX, "window"), "value"),
-        Input(ID(PREFIX, "mode"), "value"),
-        State(ID(PREFIX, "window"), "value"),
-    )
-    def _window_for_mode(mode, current):
-        """Relabel the window field when the x axis changes.
-
-        The value resets to that mode's default rather than carrying over:
-        365 is a sensible number of days and an unhelpful number of runs, and
-        silently reinterpreting the same number in a different unit is how a
-        plot ends up showing something other than what was asked for. A
-        deliberately blank field is preserved -- "everything" means the same
-        in both modes.
-        """
-        spec = MODES.get(mode, MODES["time"])
-        if current is not None and str(current).strip() == "":
-            return spec["label"], spec["default"], ""
-        return spec["label"], spec["default"], spec["default"]
 
     @app.callback(
         Output(ID(PREFIX, "tick"), "disabled"),
@@ -635,6 +786,12 @@ def register(app) -> None:
         total = 0
         code_totals: Dict[int, int] = {}
 
+        # Run mode plots a position, not a run: every subrun of run N used to
+        # land on N, stacking a hundred-odd files of one run into a single
+        # point. Computed once over all the panels -- see _subrun_bounds.
+        bounds = _subrun_bounds(frames) if mode == "run" else {}
+        xticks = _run_ticks(bounds) if mode == "run" else None
+
         for index, ((sid, vid), df) in enumerate(zip(pairs, frames)):
             metric = name_by_vid.get(vid, str(vid))
             source = source_by_sid.get(sid, str(sid))
@@ -651,33 +808,76 @@ def register(app) -> None:
             for k, n in df["code"].value_counts().to_dict().items():
                 code_totals[int(k)] = code_totals.get(int(k), 0) + int(n)
 
-            key = "start_run" if mode == "run" else "end_time"
-            ordered = df.sort_values(key)
+            hover = None
+            if mode == "run":
+                # By subrun as well as run: the band staircase below joins its
+                # points in order, and within a run the frame's own order is
+                # arbitrary.
+                ordered = df.sort_values(["start_run", "start_subrun"])
+                # "xpos" and not "_xpos": itertuples renames a column whose
+                # name is not a valid identifier, and _band_steps reads it by
+                # attribute.
+                ordered = ordered.assign(xpos=[
+                    _spread(r_, s_, bounds)
+                    for r_, s_ in zip(ordered["start_run"],
+                                      ordered["start_subrun"])])
+                ordered = ordered[ordered["xpos"].notna()]
+                key = "xpos"
+                # The axis carries a placement, so the hover has to carry the
+                # thing itself. Run and subrun as stored, which is what every
+                # other DQM view and dqmTool call them.
+                hover = [
+                    f"run {as_int(r_)}  subrun {as_int(s_)}<br>{metric} = {v:.6g}"
+                    for r_, s_, v in zip(ordered["start_run"],
+                                         ordered["start_subrun"],
+                                         ordered["valuex"])
+                ]
+            else:
+                key = "end_time"
+                ordered = df.sort_values(key)
+
+            if ordered.empty:
+                notes.append(f"{metric}: no placeable points")
+                specs.append(spec)
+                continue
+
+            spec.xticks = xticks
             # Colour by row so a panel matches the swatch beside its controls.
             spec.add_series(ordered[key], ordered["valuex"],
                             yerr=ordered["sigma"], label=metric,
                             color=PALETTE[index % len(PALETTE)],
-                            style="markers")
+                            style="markers", hover=hover)
 
             if "limits" in opts:
                 # Each panel has its own y axis, so its own band is readable
                 # here in a way it was not when everything shared one scale.
                 try:
-                    lq = dict(sid=sid, vid=vid, limit=None)
-                    if mode == "run" and run_floor is not None:
-                        lq["run_min"] = run_floor
-                    elif mode == "time" and window is not None:
-                        lq["recent_days"] = window
-                    lim = r.limits(**lq)
-                    if not lim.empty:
+                    # Every band for this metric, not just the ones near the
+                    # window: a band commited long ago still governs today.
+                    # dqm.bands resolves which one applies where.
+                    bands = newest_first(r.limits(sid=sid, vid=vid, limit=None))
+                    lo, hi = _band_steps(ordered, key, vid, bands)
+                    if lo:
                         # dqm.limits is populated independently of dqm.numbers,
-                        # so it may be absent even where measurements exist.
-                        spec.add_line(float(lim["llimit"].median()), "h",
-                                      label="llimit", color="#d62728")
-                        spec.add_line(float(lim["ulimit"].median()), "h",
-                                      label="ulimit", color="#d62728")
+                        # so a band may be absent even where measurements exist.
+                        # The bands get hover text too wherever the points do,
+                        # or hovering one would show the placement that the
+                        # points' own hover exists to keep off the screen.
+                        lx, ly = zip(*lo)
+                        hx, hy = zip(*hi)
+                        spec.add_series(
+                            lx, ly, label="llimit", color="#d62728",
+                            style="lines",
+                            hover=([f"llimit = {v:.6g}" for v in ly]
+                                   if mode == "run" else None))
+                        spec.add_series(
+                            hx, hy, label="ulimit", color="#d62728",
+                            style="lines",
+                            hover=([f"ulimit = {v:.6g}" for v in hy]
+                                   if mode == "run" else None))
                 except Exception:
-                    LOGGER.debug("no limits for sid=%s vid=%s", sid, vid)
+                    LOGGER.debug("no limits for sid=%s vid=%s", sid, vid,
+                                 exc_info=True)
 
             specs.append(spec)
 
@@ -685,9 +885,12 @@ def register(app) -> None:
             f"{CODE_VALUES.get(k, k)}: {n}" for k, n in sorted(code_totals.items())
         )
         if mode == "run":
-            shown = sorted({int(x) for f in frames if not f.empty
-                            for x in f["start_run"].dropna()})
-            span = (f"runs {shown[0]} to {shown[-1]} ({len(shown)} runs)"
+            shown = sorted(bounds)
+            # Points, not runs: a run holds up to a few hundred files and the
+            # count of runs alone understates what is on the plot by two
+            # orders of magnitude.
+            span = (f"runs {shown[0]} to {shown[-1]} "
+                    f"({len(shown)} runs, {total} points)"
                     if shown else "no runs")
         else:
             lo = min(f["end_time"].min() for f in frames if not f.empty)
@@ -724,11 +927,15 @@ def register(app) -> None:
             [
                 html.Span("report image: ", style={"color": "#555"}),
                 *[
-                    html.A(ext.upper(), href=f"/report/timeline.{ext}{qs}",
+                    html.A(ext.upper(), href=_report_href(ext, qs),
                            target="_blank", style={"marginRight": "0.75rem"})
                     for ext in ("png", "pdf", "svg")
                 ],
             ]
         )
-        return (to_plotly_grid(specs, shared_x=True, titles=titles),
+        return (to_plotly_grid(specs, shared_x=True, titles=titles,
+                               # A unified box heads itself with the raw axis
+                               # number, which in run mode is the placement
+                               # the hover exists to hide.
+                               hovermode="closest" if mode == "run" else None),
                 status, links)
