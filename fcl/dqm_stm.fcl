@@ -22,6 +22,11 @@ physics:
      zsLaBrTag           : "makeSTMDigis:zsLaBr"
      HPGefragSummaryTag  : "makeSTMDigis:stmFragSummaryHPGe"
      LaBrfragSummaryTag  : "makeSTMDigis:stmFragSummaryLaBr"
+
+     HPGeSlope           : 0.374 // KeV per ADC
+     HPGeIntercept       : 1.063 // KeV
+     LaBrSlope           : 0.358 // KeV per ADC
+     LaBrIntercept       : 6.097 // KeV
    }
   }  
 

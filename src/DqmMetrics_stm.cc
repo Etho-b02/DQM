@@ -19,5 +19,6 @@ int mu2e::DqmMetrics::stm(TDirectory& dir){
   addRMS(hh,"stm","digi", "rmsADCLaBr", 20,2);
 
   
+  
   return 0;
 }
