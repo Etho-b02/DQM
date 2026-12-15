@@ -10,16 +10,29 @@ Evaluator and its driver, for the same reason.
         name = "myfiles"
         directory = "MyDQMcollector"      # a prefix inside the file, if any
         table = (
-            ("CRV", "crvDigisPerEvent", "entries"),
-            ("CRV", "crvDigisPerEvent", "mean"),
+        #   group  subgroup  name       histogram             statistic
+            ("crv", "digi",  "nEvent",  "crvDigisPerEvent",   "entries"),
+            ("crv", "digi",  "meanN",   "crvDigisPerEvent",   "mean"),
         )
 
-Each row of the table is (group, subgroup, statistic), and that triple is
-exactly the (groupx, subgroup, namex) of dqm.values -- so a metric name in the
-database reads as "CRV/crvDigisPerEvent/mean" and the subgroup is the
-histogram it came from. Rows are named once and permanently: renaming one
-starts a new metric rather than continuing the old one, and every limit and
-alarm filed against the old name stays behind.
+The first three columns are exactly the (groupx, subgroup, namex) of
+dqm.values, so the metric reads as "crv/digi/meanN" wherever it is displayed.
+The last two say where the number comes from, and are deliberately NOT the
+name: a metric is named for what it means to somebody reading a timeline, not
+for the module that happened to fill the histogram. Several histograms can
+land in one subgroup, one histogram can supply several metrics, and a
+rearranged file does not rename a metric.
+
+Each of the three name fields is one word -- letters, digits, underscores.
+Not a path: the whole system spells a metric "group/subgroup/name", so a slash
+inside one of them makes a four-part name that a dashboard cannot parse and
+that every short label truncates to nonsense. Metric refuses one.
+
+Rows are named once and permanently: renaming one starts a new metric rather
+than continuing the old one, and every limit and alarm filed against the old
+name stays behind. Reusing a name another source already reports is the
+deliberate opposite -- dqm.values is source-independent, so two sources
+measuring the same quantity under one name is what makes them comparable.
 
 No ROOT. Histograms are read through dqm.hist, which uses uproot, so an
 extractor runs in a plain venv -- a Muse environment is needed only for the
@@ -73,6 +86,17 @@ class Metric:
                 raise DqmConfigError(
                     f"metric {field} {text!r} contains a comma, which "
                     f"dqmTool would read as a field separator")
+            if "/" in text:
+                # A metric is spelled group/subgroup/name everywhere it is
+                # shown, so a slash inside one field makes a four-part name:
+                # dqm/web/dashboards.py splits a dashboard's metric on "/" and
+                # requires three parts, and the short labels in evaluate take
+                # the last part, which would be the statistic rather than the
+                # quantity. All 126 names in dqm.values are slash-free.
+                raise DqmConfigError(
+                    f"metric {field} {text!r} contains a slash; the three "
+                    f"fields are each one word, and together they are the "
+                    f"path group/subgroup/name")
 
     @property
     def path(self) -> str:
@@ -191,34 +215,48 @@ class Extractor(ABC):
 
 
 class TableExtractor(Extractor):
-    """An extractor defined by a table of (group, histogram, statistic).
+    """An extractor defined by a table of
+    (group, subgroup, name, histogram, statistic).
 
     Which is what an extractor almost always is. The alternative -- a method
     per metric -- is what crvkpp_extractor.py does with thirteen hand-built
     DataFrames, and most of it is repetition rather than decision.
     """
 
-    table: Sequence[Tuple[str, str, str]] = ()
+    table: Sequence[Tuple[str, str, str, str, str]] = ()
 
     def configure(self) -> None:
         super().configure()
         if not self.table:
             raise DqmConfigError(f"{self.name}: the table is empty")
+        seen: Dict[Tuple[str, str, str], str] = {}
         for row in self.table:
-            if len(row) != 3:
+            if len(row) != 5:
                 raise DqmConfigError(
-                    f"{self.name}: a table row is (group, histogram, "
-                    f"statistic), got {row!r}")
-            if row[2] not in STATISTICS:
+                    f"{self.name}: a table row is (group, subgroup, name, "
+                    f"histogram, statistic), got {row!r}")
+            if row[4] not in STATISTICS:
                 raise DqmConfigError(
-                    f"{self.name}: unknown statistic {row[2]!r}; known are "
+                    f"{self.name}: unknown statistic {row[4]!r}; known are "
                     f"{sorted(STATISTICS)}")
+            # Named here so the row is validated the moment the table is
+            # built, rather than when the first file is opened.
+            Metric(row[0], row[1], row[2], 0.0)
+            key = (row[0], row[1], row[2])
+            if key in seen:
+                # Now that the name is not the histogram's path, two rows can
+                # claim one name. They would be two dqm.numbers rows on the
+                # same (sid, vid, iid), which the key does not allow.
+                raise DqmConfigError(
+                    f"{self.name}: {'/'.join(key)} is named twice, by "
+                    f"{seen[key]} and by {row[3]}; one metric is one row")
+            seen[key] = row[3]
 
     def metrics(self, histfile) -> List[Metric]:
         out: List[Metric] = []
         cache: Dict[str, Any] = {}
-        for group, subgroup, stat in self.table:
-            path = self.resolve(subgroup)
+        for group, subgroup, name, histogram, stat in self.table:
+            path = self.resolve(histogram)
             if path not in cache:
                 cache[path] = self._read(histfile, path)
             pair = cache[path]
@@ -227,19 +265,19 @@ class TableExtractor(Extractor):
                 # rather than dropped: the table says this metric is expected,
                 # and an absent row is indistinguishable from a file nobody
                 # extracted.
-                out.append(Metric(group, subgroup, stat, 0.0, 0.0,
+                out.append(Metric(group, subgroup, name, 0.0, 0.0,
                                   int(NumberCode.missing)))
                 continue
             hist, raw = pair
             try:
                 value, sigma = STATISTICS[stat](hist, raw)
             except Exception as exc:
-                LOGGER.warning("%s/%s/%s: %s: %s", group, subgroup, stat,
-                               type(exc).__name__, exc)
-                out.append(Metric(group, subgroup, stat, 0.0, 0.0,
+                LOGGER.warning("%s/%s/%s (%s %s): %s: %s", group, subgroup,
+                               name, stat, path, type(exc).__name__, exc)
+                out.append(Metric(group, subgroup, name, 0.0, 0.0,
                                   int(NumberCode.error)))
                 continue
-            out.append(Metric(group, subgroup, stat, value, sigma))
+            out.append(Metric(group, subgroup, name, value, sigma))
         return out
 
     @staticmethod
