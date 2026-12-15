@@ -91,7 +91,7 @@ CFG=/path/to/my-extractors/cosmicp1/config.yaml
 # 1. the config and the table. No database, no catalog, no files.
 $EXT $CFG --check
 #    OK: cosmicp1 -> cosmicp1,cosmics,file,000-000 [report] ready
-#        (29 metric(s) in the table, workdir=...)
+#        (26 metric(s) in the table, workdir=...)
 
 # 2. one file, by path or by catalogued name. In report mode this needs no
 #    database at all -- it is how to try a table against a file.
@@ -115,9 +115,18 @@ names that do not exist yet. That is the last chance to see a name before it is
 permanent:
 
 ```
-DRYRUN would execute: INSERT INTO dqm.values (groupx,subgroup,namex)  VALUES ('crv','crvDigiDQM/h1_peakAdc','mean') RETURNING vid;
+DRYRUN would execute: INSERT INTO dqm.values (groupx,subgroup,namex)  VALUES ('crv','digi','meanPeakADC') RETURNING vid;
 DRYRUN would execute: INSERT INTO dqm.numbers (sid,iid,vid,valuex,sigma,code)  VALUES (118,33404,900000001,'2441.22','0.371815',0) RETURNING nid;
 ```
+
+The ids above 900000000 are not real. A dry run prints its writes instead of
+executing them, so the `RETURNING sid` the next statement needs comes back
+empty and dqmTool hands out a stand-in from `fakeIdBase` — well above the real
+key range, so it stays recognisable. Reads still run for real, which is why a
+name that already exists in `dqm.values` shows no `INSERT`: dqmTool looked and
+found it. One consequence: run a whole batch dry and every file prints the
+same `dqm.sources` and `dqm.values` inserts, because nothing was ever written
+for the next file to find.
 
 `--file` with `--dry-run` is also safe to repeat: nothing is written, so
 nothing is recorded in `dqm.files` and the file stays "new".
@@ -189,7 +198,8 @@ and nothing reaches the database, which is the state to inspect first:
 1. Run once by hand and read a csv. Each line is
    `group,subgroup,name,value,sigma,code`, and the names become `dqm.values`
    rows **permanently** — renaming one later starts a new metric and orphans
-   every limit and alarm filed under the old one.
+   every limit and alarm filed under the old one. See "Naming the metrics"
+   below; this is the moment the names are still free.
 2. Check the `code` column. `0` is OK, `2` is missing — a histogram the table
    names that the file does not have. A few are expected; if *every* metric is
    flagged the runner refuses the file and asks whether this is the right
@@ -208,7 +218,7 @@ enough simply name the same extractor.
 
 1. Add `dqm/extract/<name>.py` with one `TableExtractor` subclass: a `name`,
    an optional `directory` prefix, and a `table` of
-   `(group, histogram, statistic)` rows.
+   `(group, subgroup, name, histogram, statistic)` rows.
 2. Register it in `_registry()` in [`../dqm/extract/config.py`](../dqm/extract/config.py).
 3. Run `--check`, then report mode, and read a csv.
 
@@ -217,6 +227,38 @@ The statistics available are in `dqm/extract/base.py` (`entries`, `mean`,
 decorator if a dataset needs something else. `cosmicp1.py` is a worked
 example, and its table is explicitly a starting point rather than a considered
 physics selection.
+
+### Naming the metrics
+
+The first three columns are the metric's name in `dqm.values`; the last two
+say where the number comes from. They are separate on purpose — a metric is
+named for what it means to somebody reading a timeline, not for the module
+that happened to fill the histogram. So several histograms can land in one
+subgroup, one histogram can supply several metrics, and the file being
+rearranged does not rename anything.
+
+**Each of the three is one word** — letters, digits, underscores. Not a path:
+a metric is spelled `group/subgroup/name` everywhere it is shown, so a slash
+inside one field makes a four-part name that `dqm/web/dashboards.py` cannot
+parse and that every short label in `dqm/evaluate` truncates to the statistic
+rather than the quantity. `Metric` refuses one, at table-construction time.
+
+Reuse the vocabulary that is already there — `list_values` on the dqm MCP, or
+`dqm-reader values`, shows all of it. The established shape is a lowercase
+subsystem group (`cal`, `crv`, `str`, `trk`), a subgroup naming the stage
+(`digi`, `pulse`, `clus`) or the collection (`KKLine`, `KFFDeM`), and a name
+carrying the quantity with its statistic (`meanN`, `rmsChi2N`, `nEvent`, and
+`f…` for a fraction of events).
+
+**Reusing an existing name is a claim that the two are the same quantity.**
+That is usually what you want: `dqm.values` is source-independent, so
+`crv/digi/meanN` measured on a cosmics subrun and on the nightly simulation
+are two timelines of one metric, which is what lets them be compared and what
+lets a limit shape transfer. Where the claim is doubtful, say so with a
+different name — `cosmicp1.py` keeps `crv/digi/meanRawADC` separate from the
+nightly's `crv/digi/meanADC` for exactly that reason. Two rows in one table
+cannot share a name at all: that would be two `dqm.numbers` rows on one
+`(sid, vid, iid)`, and the table refuses it.
 
 ## Upgrading
 

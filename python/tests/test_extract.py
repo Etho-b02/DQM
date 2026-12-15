@@ -70,8 +70,10 @@ class FakeHistFile:
 
 class Table(TableExtractor):
     name = "fake"
-    table = (("grp", "g/h1", "entries"), ("grp", "g/h1", "mean"),
-             ("grp", "g/h2", "sum"))
+    #   group  subgroup  name       histogram  statistic
+    table = (("grp", "sub", "nFill", "g/h1", "entries"),
+             ("grp", "sub", "meanX", "g/h1", "mean"),
+             ("grp", "sub", "total", "g/h2", "sum"))
 
 
 def config(**kw):
@@ -108,9 +110,9 @@ def runner(tmp_path, done=(), names=(), monkeypatch=None, **kw):
 # -- Metric ------------------------------------------------------------------
 
 def test_a_metric_renders_the_csv_dqmtool_reads():
-    m = Metric("crv", "crvDigiDQM/h1_tdc", "mean", 105.2812, 0.436138)
-    assert m.as_csv() == "crv,crvDigiDQM/h1_tdc,mean,105.281,0.436138,0"
-    assert m.path == "crv/crvDigiDQM/h1_tdc/mean"
+    m = Metric("crv", "digi", "meanPeakADC", 105.2812, 0.436138)
+    assert m.as_csv() == "crv,digi,meanPeakADC,105.281,0.436138,0"
+    assert m.path == "crv/digi/meanPeakADC"
 
 
 def test_a_comma_in_a_name_is_refused():
@@ -118,6 +120,18 @@ def test_a_comma_in_a_name_is_refused():
     the wrong fields."""
     with pytest.raises(DqmConfigError, match="comma"):
         Metric("crv", "a,b", "mean", 1.0)
+
+
+def test_a_slash_in_a_name_is_refused():
+    """A metric is spelled group/subgroup/name everywhere it is shown, so a
+    slash inside one field makes a four-part name: a dashboard's metric spec
+    splits on "/" and wants three parts, and every short label takes the last
+    one. None of the names in dqm.values has a slash."""
+    for bad in (("crv", "crvDigiDQM/ADC", "mean"),
+                ("crv", "digi", "mean/ADC"),
+                ("crv/x", "digi", "mean")):
+        with pytest.raises(DqmConfigError, match="slash"):
+            Metric(*bad, 1.0)
 
 
 def test_an_empty_name_is_refused():
@@ -151,7 +165,7 @@ def test_sum_counts_the_contents():
 def test_an_unknown_statistic_fails_at_construction_not_at_run_time():
     class Bad(TableExtractor):
         name = "bad"
-        table = (("g", "h", "nosuchthing"),)
+        table = (("g", "s", "n", "h", "nosuchthing"),)
 
     with pytest.raises(DqmConfigError, match="unknown statistic"):
         Bad()
@@ -165,6 +179,29 @@ def test_an_empty_table_is_refused():
         Empty()
 
 
+def test_a_name_with_a_slash_fails_when_the_table_is_built():
+    """Not when the first file is opened, half way through a backlog."""
+    class Slashed(TableExtractor):
+        name = "slashed"
+        table = (("crv", "crvDigiDQM/ADC", "mean", "crvDigiDQM/ADC", "mean"),)
+
+    with pytest.raises(DqmConfigError, match="slash"):
+        Slashed()
+
+
+def test_one_name_claimed_twice_is_refused():
+    """Two rows under one name would be two dqm.numbers rows on the same
+    (sid, vid, iid), which the key does not allow. Possible only now that the
+    name is not the histogram's path."""
+    class Twice(TableExtractor):
+        name = "twice"
+        table = (("crv", "digi", "meanN", "g/h1", "mean"),
+                 ("crv", "digi", "meanN", "g/h2", "mean"))
+
+    with pytest.raises(DqmConfigError, match="named twice"):
+        Twice()
+
+
 # -- the extractor -----------------------------------------------------------
 
 def test_every_table_row_yields_a_metric():
@@ -175,9 +212,9 @@ def test_a_histogram_not_in_the_file_is_missing_not_absent():
     """The table says the metric is expected; an omitted row cannot be told
     apart from a file nobody extracted."""
     out = Table().metrics(FakeHistFile(paths=("g/h1",)))
-    by_name = {(m.subgroup, m.name): m for m in out}
-    assert by_name[("g/h2", "sum")].code == int(NumberCode.missing)
-    assert by_name[("g/h1", "mean")].code == int(NumberCode.OK)
+    by_name = {m.name: m for m in out}
+    assert by_name["total"].code == int(NumberCode.missing)   # g/h2
+    assert by_name["meanX"].code == int(NumberCode.OK)
 
 
 def test_a_histogram_that_will_not_convert_is_missing_too():
@@ -187,11 +224,32 @@ def test_a_histogram_that_will_not_convert_is_missing_too():
     assert sum(1 for m in out if m.code == int(NumberCode.missing)) == 2
 
 
+def test_the_name_is_not_the_histogram():
+    """The whole point of the fourth column: a metric is named for what it
+    means to a reader, and several histograms can land in one subgroup."""
+    out = Table().metrics(FakeHistFile())
+    assert [m.path for m in out] == ["grp/sub/nFill", "grp/sub/meanX",
+                                     "grp/sub/total"]
+
+
+def test_two_metrics_can_come_from_one_histogram():
+    """Read once, not twice: g/h1 supplies both nFill and meanX."""
+    seen = []
+
+    class Counting(FakeHistFile):
+        def read(self, path):
+            seen.append(path)
+            return super().read(path)
+
+    Table().metrics(Counting())
+    assert seen == ["g/h1", "g/h2"]
+
+
 def test_the_directory_prefix_is_applied():
     class Prefixed(TableExtractor):
         name = "p"
         directory = "Collector"
-        table = (("g", "h1", "entries"),)
+        table = (("g", "s", "n", "h1", "entries"),)
 
     assert Prefixed().metrics(FakeHistFile(paths=("Collector/h1",)))[0].code == 0
 
