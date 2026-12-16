@@ -131,7 +131,7 @@ private:
 
 };
 
-// Configrues fcl to local variables
+// Configures fcl to local variables
 // ---------------------------------
 DqmStm::DqmStm(const Parameters& conf) : art::EDAnalyzer(conf), _conf(conf()) {
   mayConsume<STMPHDigiCollectionMap>(_conf.phHPGeTag());
@@ -271,7 +271,7 @@ void DqmStm::fitHPGeCrystalBall() {
     baseline.SetParLimits(3, 0.1, 10.0);   // Positive alpha selects a left tail
     baseline.SetParLimits(4, 1.01, 50.0);
 
-    auto result = _rawADCHPGe->Fit(&baseline, "QRS");
+    auto result = _rawADCHPGe->Fit(&baseline, "QRS0");
 
     if (int(result) == 0 && result->IsValid()) {
         _rawADCHPGe->SetStats(false);
@@ -301,7 +301,7 @@ void DqmStm::fitLaBrGaussian() {
         core.SetParNames("Amplitude", "Baseline", "Noise");
         core.SetParameters(height0,mu0,sigma0);
 
-        auto first = _rawADCLaBr->Fit(&core, "BQRSN");  // N: don't store the trial fit 
+        auto first = _rawADCLaBr->Fit(&core, "BQRSN0");  // N: don't store the trial fit 
 
         if (int(first) == 0 && first->IsValid()) {
             const double mu1 = core.GetParameter(1);
@@ -336,10 +336,10 @@ void DqmStm::fitHPGe662() {
     
     // Fit Gauss
     TF1 peak("hpge662Gaussian", "gaus", axis->GetBinLowEdge(firstBin), axis->GetBinUpEdge(lastBin));
-    auto trial = _ph662HPGe->Fit(&peak,"QRS");
+    auto trial = _ph662HPGe->Fit(&peak,"QRS0");
 
     // This validates whether a fit was succesful
-    // In the future we need a way to determine if the fit is physically significatn -> actual peak vs noise
+    // In the future we need a way to determine if the fit is physically significant -> actual peak vs noise
     if (int(trial) == 0 && trial->IsValid()) {
         const double mu    = peak.GetParameter(1);
         const double sigma = std::abs(peak.GetParameter(2));
@@ -386,10 +386,10 @@ void DqmStm::fitLaBr344() {
     const int firstBin = axis->GetFirst();
     const int lastBin = axis->GetLast();
 
-    // Fit Guass with linear background
+    // Fit Gauss with linear background
     TF1 peak("labr344Peak", "gaus(0) + pol1(3)", axis->GetBinLowEdge(firstBin), axis->GetBinUpEdge(lastBin));
-    peak.SetParameters(39.0,975.0,18.0,64.0,0.0); // An initial guess -> can be imroved
-    auto trial = _ph344LaBr->Fit(&peak, "QRS");
+    peak.SetParameters(39.0,975.0,18.0,64.0,0.0); // An initial guess -> can be improved
+    auto trial = _ph344LaBr->Fit(&peak, "QRS0");
 
     if (int(trial) == 0 && trial->IsValid()) {
         const double mu = peak.GetParameter(1);
@@ -465,7 +465,7 @@ void DqmStm::fitLaBrDoublePeak() {
     doublet.SetParameters(height1,mu1,sigma1,  // 0,1,2 : First Gausian Results
                           height2,mu2,sigma2,  // 3,4,5 : Second Gaussian Results
                           bkg0, 0.0);          // 6, 7 : Intercept and slope
-    auto doubleFit = _ph138La->Fit(&doublet, "QRS");
+    auto doubleFit = _ph138La->Fit(&doublet, "QRS0");
     if (int(doubleFit) == 0 && doubleFit->IsValid()) {
         auto *background = new TF1("labr138background", "pol1", doublet.GetXmin(), doublet.GetXmax());
         background->SetParameters(doublet.GetParameter(6), doublet.GetParameter(7));
@@ -700,30 +700,26 @@ void DqmStm::analyze(const art::Event& event) {
     
     // Raw Fills
     if (!_conf.rawHPGeTag().empty()) {
-        auto rawDigiHandle = event.getHandle<STMWaveformDigiCollectionMap>(_conf.rawHPGeTag());
-        if (rawDigiHandle.isValid()) {
-            for (const auto& mu2e_evt : *rawDigiHandle) {
-                const auto& rawDigis = mu2e_evt.second;
-                _rawDigisPerEwtHPGe->Fill(rawDigis.size());
-                for (const auto& digi : rawDigis) {
-                    for (const auto& adc : digi.adcs()) {
-                        _rawADCHPGe->Fill(adc);
-                    }
+        auto rawDigiHandle = event.getValidHandle<STMWaveformDigiCollectionMap>(_conf.rawHPGeTag());
+        for (const auto& mu2e_evt : *rawDigiHandle) {
+            const auto& rawDigis = mu2e_evt.second;
+            _rawDigisPerEwtHPGe->Fill(rawDigis.size());
+            for (const auto& digi : rawDigis) {
+                for (const auto& adc : digi.adcs()) {
+                    _rawADCHPGe->Fill(adc);
                 }
             }
         }
     }
 
     if (!_conf.rawLaBrTag().empty()) {
-        auto rawDigiHandle = event.getHandle<STMWaveformDigiCollectionMap>(_conf.rawLaBrTag());
-        if (rawDigiHandle.isValid()) {
-            for (const auto& mu2e_evt : *rawDigiHandle) {
-                const auto& rawDigis = mu2e_evt.second;
-                _rawDigisPerEwtLaBr->Fill(rawDigis.size());
-                for (const auto& digi : rawDigis) {
-                    for (const auto& adc : digi.adcs()) {
-                        _rawADCLaBr->Fill(adc);
-                    }
+        auto rawDigiHandle = event.getValidHandle<STMWaveformDigiCollectionMap>(_conf.rawLaBrTag());
+        for (const auto& mu2e_evt : *rawDigiHandle) {
+            const auto& rawDigis = mu2e_evt.second;
+            _rawDigisPerEwtLaBr->Fill(rawDigis.size());
+            for (const auto& digi : rawDigis) {
+                for (const auto& adc : digi.adcs()) {
+                    _rawADCLaBr->Fill(adc);
                 }
             }
         }
@@ -731,30 +727,26 @@ void DqmStm::analyze(const art::Event& event) {
 
     // ZS Fills
     if (!_conf.zsHPGeTag().empty()) {
-        auto zsDigiHandle = event.getHandle<STMWaveformDigiCollectionMap>(_conf.zsHPGeTag());
-        if(zsDigiHandle.isValid()) {
-            for (const auto& mu2e_evt : *zsDigiHandle) {
-                const auto& zsDigis = mu2e_evt.second;
-                _zsDigisPerEwtHPGe->Fill(zsDigis.size());           
-                for (const auto& digi : zsDigis) {
-                    for (const auto& adc : digi.adcs()) {
-                        _zsADCHPGe->Fill(adc);
-                    }
+        auto zsDigiHandle = event.getValidHandle<STMWaveformDigiCollectionMap>(_conf.zsHPGeTag());
+        for (const auto& mu2e_evt : *zsDigiHandle) {
+            const auto& zsDigis = mu2e_evt.second;
+            _zsDigisPerEwtHPGe->Fill(zsDigis.size());           
+            for (const auto& digi : zsDigis) {
+                for (const auto& adc : digi.adcs()) {
+                    _zsADCHPGe->Fill(adc);
                 }
             }
         }
     }
 
     if (!_conf.zsLaBrTag().empty()) {
-        auto zsDigiHandle = event.getHandle<STMWaveformDigiCollectionMap>(_conf.zsLaBrTag());
-        if(zsDigiHandle.isValid()) {
-            for (const auto& mu2e_evt : *zsDigiHandle) {
-                const auto& zsDigis = mu2e_evt.second;
-                _zsDigisPerEwtLaBr->Fill(zsDigis.size());
-                for (const auto& digi : zsDigis) {
-                    for (const auto& adc : digi.adcs()) {
-                        _zsADCLaBr->Fill(adc);
-                    }
+    auto zsDigiHandle = event.getValidHandle<STMWaveformDigiCollectionMap>(_conf.zsLaBrTag());
+        for (const auto& mu2e_evt : *zsDigiHandle) {
+            const auto& zsDigis = mu2e_evt.second;
+            _zsDigisPerEwtLaBr->Fill(zsDigis.size());
+            for (const auto& digi : zsDigis) {
+                for (const auto& adc : digi.adcs()) {
+                    _zsADCLaBr->Fill(adc);
                 }
             }
         }
