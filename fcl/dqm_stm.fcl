@@ -27,10 +27,10 @@ physics:
     # Constants from Doc-#58725-v3
     # PH = -ADC
     # Energy [keV] = slope * PH + intercept
-     HPGeSlope           : 0.374 // KeV per ADC
-     HPGeIntercept       : -1.63 // KeV
-     LaBrSlope           : 0.358 // KeV per ADC
-     LaBrIntercept       : -6.097 // KeV
+     HPGeSlope           : 0.374  # KeV per ADC
+     HPGeIntercept       : -1.63  # KeV
+     LaBrSlope           : 0.358  # KeV per ADC
+     LaBrIntercept       : -6.097 # KeV
    }
   }  
 
