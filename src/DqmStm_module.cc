@@ -274,19 +274,22 @@ void DqmStm::fitHPGeCrystalBall() {
     auto result = _rawADCHPGe->Fit(&baseline, "QRS0");
 
     if (int(result) == 0 && result->IsValid()) {
-        _rawADCHPGe->SetStats(false);
-
-        // Upper left leaves the peak visible on the right of your plot.
-        auto* box = new TPaveText(0.12, 0.74, 0.43, 0.89, "NDC");
-        box->SetFillColor(kWhite);
-        box->SetTextAlign(12);
-        box->SetTextFont(42);
-        box->SetTextSize(0);
-        box->SetBorderSize(1);
-        box->AddText(Form("Baseline #mu = %.2f ADC", baseline.GetParameter(1)));
-        box->AddText(Form("Core #sigma = %.2f ADC", baseline.GetParameter(2)));
-        box->AddText(Form("#chi^{2}/NDF = %.1f / %d", baseline.GetChisquare(), baseline.GetNDF()));
-        _rawADCHPGe->GetListOfFunctions()->Add(box);
+        // Should open the histogram while avoiding creating another root canvas
+        if (auto* displayPtr = _rawADCHPGe->GetFunction("hpgeRawBaseline")) { // Seeing if you can get a pointer to fitted function
+            displayPtr->ResetBit(TF1::kNotDraw);
+            _rawADCHPGe->SetStats(false);
+            // Upper left leaves the peak visible on the right of your plot.
+            auto* box = new TPaveText(0.12, 0.74, 0.43, 0.89, "NDC");
+            box->SetFillColor(kWhite);
+            box->SetTextAlign(12);
+            box->SetTextFont(42);
+            box->SetTextSize(0);
+            box->SetBorderSize(1);
+            box->AddText(Form("#mu = %.2f ADC", displayPtr->GetParameter(1)));
+            box->AddText(Form("#sigma = %.2f ADC", displayPtr->GetParameter(2)));
+            box->AddText(Form("#chi^{2}/NDF = %.1f / %d", displayPtr->GetChisquare(), displayPtr->GetNDF()));
+            _rawADCHPGe->GetListOfFunctions()->Add(box);
+        }
     }
 
 }
@@ -308,19 +311,23 @@ void DqmStm::fitLaBrGaussian() {
             const double sigma1 = std::abs(core.GetParameter(2));
 
             core.SetRange(mu1 - 3*sigma1, mu1 + 3*sigma1);
-            auto finalFit = _rawADCLaBr->Fit(&core, "BRS");
-            if (!finalFit.Get() || int(finalFit) !=0 || !finalFit->IsValid()) {
-                _rawADCLaBr->SetStats(false);
-                auto* box = new TPaveText(0.12,0.74,0.43,0.89, "NDC");
-                box->SetFillColor(kWhite);
-                box->SetTextAlign(12);
-                box->SetTextFont(42);
-                box->SetTextSize(0);
-                box->SetBorderSize(1);
-                box->AddText(Form("Mu  = %.2f ADC", core.GetParameter(1)));
-                box->AddText(Form("Sig = %.2f ADC", core.GetParameter(2)));
-                box->AddText(Form("#chi^{2}/NDF = %.1f / %d", core.GetChisquare(), core.GetNDF()));
-                _rawADCLaBr->GetListOfFunctions()->Add(box);
+            auto finalFit = _rawADCLaBr->Fit(&core, "BQRS0");
+            if (int(finalFit) == 0 && finalFit->IsValid()) {
+                // Should allow the fit to be displayed when opening the histogram
+                if (auto* displayPtr = _rawADCLaBr->GetFunction("labrBaseLineCore")) {
+                    displayPtr->ResetBit(TF1::kNotDraw);
+                    _rawADCLaBr->SetStats(false);
+                    auto* box = new TPaveText(0.12,0.74,0.43,0.89, "NDC");
+                    box->SetFillColor(kWhite);
+                    box->SetTextAlign(12);
+                    box->SetTextFont(42);
+                    box->SetTextSize(0);
+                    box->SetBorderSize(1);
+                    box->AddText(Form("#mu  = %.2f ADC", displayPtr->GetParameter(1)));
+                    box->AddText(Form("#sigma = %.2f ADC", displayPtr->GetParameter(2)));
+                    box->AddText(Form("#chi^{2}/NDF = %.1f / %d", displayPtr->GetChisquare(), displayPtr->GetNDF()));
+                    _rawADCLaBr->GetListOfFunctions()->Add(box);
+                }
             }
         }
     }
@@ -360,20 +367,24 @@ void DqmStm::fitHPGe662() {
         const double energyKeV = hpgeSlope * mu + hpgeIntercept;
         const double resolutionPct = 100.0 * fwhmKeV / energyKeV;
 
-        _ph662HPGe->SetStats(false);
-        auto* box = new TPaveText(0.12, 0.53, 0.43, 0.89, "NDC");
-        box->SetFillColor(kWhite);
-        box->SetTextAlign(12);
-        box->SetTextFont(42);
-        box->SetTextSize(0);
-        box->SetBorderSize(1);
-        box->AddText(Form("Centroid = %.2f ADC", mu));
-        box->AddText(Form("Sigma = %.2f ADC", sigma));
-        box->AddText(Form("FWHM = %.2f keV (%.2f%%)", fwhmKeV, resolutionPct));
-        box->AddText(Form("#chi^{2}/NDF = %.1f / %d", peak.GetChisquare(), peak.GetNDF()));
-        box->AddText(Form("Window = %.1f to %.1f ADC", low, high));
-        box->AddText(Form("Gross = %.0f pulses", gross));
-        _ph662HPGe->GetListOfFunctions()->Add(box);
+        // Display the function
+        if (auto* displayPtr = _ph662HPGe->GetFunction("hpge662Gaussian")) {
+            displayPtr->ResetBit(TF1::kNotDraw);
+            _ph662HPGe->SetStats(false);
+            auto* box = new TPaveText(0.57, 0.53, 0.88, 0.89, "NDC");
+            box->SetFillColor(kWhite);
+            box->SetTextAlign(12);
+            box->SetTextFont(42);
+            box->SetTextSize(0);
+            box->SetBorderSize(1);
+            box->AddText(Form("#mu = %.2f ADC", displayPtr->GetParameter(1)));
+            box->AddText(Form("#sigma = %.2f ADC", displayPtr->GetParameter(2)));
+            box->AddText(Form("FWHM = %.2f keV (%.2f%%)", fwhmKeV, resolutionPct));
+            box->AddText(Form("#chi^{2}/NDF = %.1f / %d", displayPtr->GetChisquare(), displayPtr->GetNDF()));
+            box->AddText(Form("Window = %.1f to %.1f ADC", low, high));
+            box->AddText(Form("Gross = %.0f pulses", gross));
+            _ph662HPGe->GetListOfFunctions()->Add(box);
+        }
     }
 
 }
@@ -419,22 +430,27 @@ void DqmStm::fitLaBr344() {
         const double energyKeV = labrSlope * mu + labrIntercept;
         const double resolutionPct = 100.0 * fwhmKeV / energyKeV;
 
-        _ph344LaBr->SetStats(false);
-        auto* box = new TPaveText(0.12, 0.53, 0.43, 0.89, "NDC");
-        box->SetFillColor(kWhite);
-        box->SetTextAlign(12);
-        box->SetTextFont(42);
-        box->SetTextSize(0);
-        box->SetBorderSize(1);
-        box->AddText(Form("Centroid = %.2f ADC", mu));
-        box->AddText(Form("Sigma = %.2f ADC", sigma));
-        box->AddText(Form("FWHM = %.2f keV (%.2f%%)", fwhmKeV, resolutionPct));
-        box->AddText(Form("#chi^{2}/NDF = %.1f / %d", peak.GetChisquare(), peak.GetNDF()));
-        box->AddText(Form("Window = %.1f to %.1f ADC", lowIntLim, highIntLim));
-        box->AddText(Form("Gross = %.0f pulses", gross));
-        box->AddText(Form("Est. background = %.1f pulses", estimatedBackground));
-        box->AddText(Form("Net = %.1f pulses", net));
-        _ph344LaBr->GetListOfFunctions()->Add(box);
+        // Display the fit
+        if (auto* displayPtr = _ph344LaBr->GetFunction("labr344Peak")) {
+            displayPtr->ResetBit(TF1::kNotDraw);
+
+            _ph344LaBr->SetStats(false);
+            auto* box = new TPaveText(0.12, 0.53, 0.43, 0.89, "NDC");
+            box->SetFillColor(kWhite);
+            box->SetTextAlign(12);
+            box->SetTextFont(42);
+            box->SetTextSize(0);
+            box->SetBorderSize(1);
+            box->AddText(Form("#mu = %.2f ADC", displayPtr->GetParameter(1)));
+            box->AddText(Form("#sigma = %.2f ADC", displayPtr->GetParameter(2)));
+            box->AddText(Form("FWHM = %.2f keV (%.2f%%)", fwhmKeV, resolutionPct));
+            box->AddText(Form("#chi^{2}/NDF = %.1f / %d", displayPtr->GetChisquare(), displayPtr->GetNDF()));
+            box->AddText(Form("Window = %.1f to %.1f ADC", lowIntLim, highIntLim));
+            box->AddText(Form("Gross = %.0f pulses", gross));
+            box->AddText(Form("Est. background = %.1f pulses", estimatedBackground));
+            box->AddText(Form("Net = %.1f pulses", net));
+            _ph344LaBr->GetListOfFunctions()->Add(box);
+        }
     }
 
 }
@@ -487,22 +503,26 @@ void DqmStm::fitLaBrDoublePeak() {
         const double net = gross - estimatedBackground;
 
         // Display Results
-        _ph138La->SetStats(false);
-        auto* box = new TPaveText(0.62,0.48,0.89,0.89,"NDC");
-        box->SetFillColor(kWhite);
-        box->SetTextAlign(12);
-        box->SetTextFont(42);
-        box->SetTextSize(0);
-        box->SetBorderSize(1);
-        box->AddText(Form("Mu1 = %.2f ADC", doublet.GetParameter(1)));
-        box->AddText(Form("Sigma1 = %.2f ADC", doublet.GetParameter(2)));
-        box->AddText(Form("Mu2 = %.2f ADC", doublet.GetParameter(4)));
-        box->AddText(Form("Sigma2 = %.2f ADC",doublet.GetParameter(5)));
-        box->AddText(Form("#chi^{2}/NDF = %.1f/ %1d", doublet.GetChisquare(),doublet.GetNDF()));
-        box->AddText(Form("Gross = %0.f pulses", gross));
-        box->AddText(Form("Est. Background = %.1f pulses", estimatedBackground));
-        box->AddText(Form("Net = %.1f pulses", net));
-        _ph138La->GetListOfFunctions()->Add(box);
+        if (auto* displayPtr = _ph138La->GetFunction("labr138doublet")) {
+            displayPtr->ResetBit(TF1::kNotDraw);
+            _ph138La->SetStats(false);
+            auto* box = new TPaveText(0.62,0.48,0.89,0.89,"NDC");
+            box->SetFillColor(kWhite);
+            box->SetTextAlign(12);
+            box->SetTextFont(42);
+            box->SetTextSize(0);
+            box->SetBorderSize(1);
+            box->AddText(Form("#mu 1 = %.2f ADC", displayPtr->GetParameter(1)));
+            box->AddText(Form("#sigma 1 = %.2f ADC", displayPtr->GetParameter(2)));
+            box->AddText(Form("#mu 2 = %.2f ADC", displayPtr->GetParameter(4)));
+            box->AddText(Form("#sigma 2 = %.2f ADC",displayPtr->GetParameter(5)));
+            box->AddText(Form("#chi^{2}/NDF = %.1f/ %1d", displayPtr->GetChisquare(),doublet.GetNDF()));
+            box->AddText(Form("Gross = %0.f pulses", gross));
+            box->AddText(Form("Est. Background = %.1f pulses", estimatedBackground));
+            box->AddText(Form("Net = %.1f pulses", net));
+            _ph138La->GetListOfFunctions()->Add(box);
+        
+        }
     }
 }
 
@@ -696,7 +716,7 @@ void DqmStm::beginJob() {
 // Filling the histograms
 //------------------------------------------------------------------
 void DqmStm::analyze(const art::Event& event) {
-    _hVer->Fill(0.0);
+    _hVer->Fill(1.0); // Update when histogram definitions change
     
     // Raw Fills
     if (!_conf.rawHPGeTag().empty()) {
