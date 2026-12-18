@@ -11,18 +11,13 @@
 
 #include "Offline/RecoDataProducts/inc/STMWaveformDigi.hh"
 #include "Offline/RecoDataProducts/inc/STMFragmentSummary.hh"
-#include "Offline/DataProducts/inc/STMChannel.hh"
-#include "Offline/Mu2eUtilities/inc/STMUtils.hh"
-#include "Offline/ProditionsService/inc/ProditionsHandle.hh"
 #include "Offline/RecoDataProducts/inc/STMPHDigi.hh"
-#include "Offline/STMConditions/inc/STMEnergyCalib.hh"
 
 #include "TH2D.h"
 #include "TH1D.h"
 #include "TF1.h"
 #include "TFitResult.h"
 #include "TPaveText.h"
-#include "TString.h"
 #include "TGaxis.h"
 #include <string>
 #include <vector>
@@ -324,7 +319,7 @@ void DqmStm::fitLaBrGaussian() {
                     box->SetTextSize(0);
                     box->SetBorderSize(1);
                     box->AddText(Form("#mu  = %.2f ADC", displayPtr->GetParameter(1)));
-                    box->AddText(Form("#sigma = %.2f ADC", displayPtr->GetParameter(2)));
+                    box->AddText(Form("#sigma = %.2f ADC", std::abs(displayPtr->GetParameter(2))));
                     box->AddText(Form("#chi^{2}/NDF = %.1f / %d", displayPtr->GetChisquare(), displayPtr->GetNDF()));
                     _rawADCLaBr->GetListOfFunctions()->Add(box);
                 }
@@ -335,6 +330,8 @@ void DqmStm::fitLaBrGaussian() {
 
 // Fit Peaks
 void DqmStm::fitHPGe662() {
+    // No background term because HPGe is in lead shileding
+    // 662 peak does not have sufficient bin count surronding it for an estimate
     const double hpgeSlope     = _conf.HPGeSlope();
     const double hpgeIntercept = _conf.HPGeIntercept();
     auto* axis = _ph662HPGe->GetXaxis();
@@ -378,7 +375,7 @@ void DqmStm::fitHPGe662() {
             box->SetTextSize(0);
             box->SetBorderSize(1);
             box->AddText(Form("#mu = %.2f ADC", displayPtr->GetParameter(1)));
-            box->AddText(Form("#sigma = %.2f ADC", displayPtr->GetParameter(2)));
+            box->AddText(Form("#sigma = %.2f ADC", std::abs(displayPtr->GetParameter(2))));
             box->AddText(Form("FWHM = %.2f keV (%.2f%%)", fwhmKeV, resolutionPct));
             box->AddText(Form("#chi^{2}/NDF = %.1f / %d", displayPtr->GetChisquare(), displayPtr->GetNDF()));
             box->AddText(Form("Window = %.1f to %.1f ADC", low, high));
@@ -442,7 +439,7 @@ void DqmStm::fitLaBr344() {
             box->SetTextSize(0);
             box->SetBorderSize(1);
             box->AddText(Form("#mu = %.2f ADC", displayPtr->GetParameter(1)));
-            box->AddText(Form("#sigma = %.2f ADC", displayPtr->GetParameter(2)));
+            box->AddText(Form("#sigma = %.2f ADC", std::abs(displayPtr->GetParameter(2))));
             box->AddText(Form("FWHM = %.2f keV (%.2f%%)", fwhmKeV, resolutionPct));
             box->AddText(Form("#chi^{2}/NDF = %.1f / %d", displayPtr->GetChisquare(), displayPtr->GetNDF()));
             box->AddText(Form("Window = %.1f to %.1f ADC", lowIntLim, highIntLim));
@@ -513,9 +510,9 @@ void DqmStm::fitLaBrDoublePeak() {
             box->SetTextSize(0);
             box->SetBorderSize(1);
             box->AddText(Form("#mu 1 = %.2f ADC", displayPtr->GetParameter(1)));
-            box->AddText(Form("#sigma 1 = %.2f ADC", displayPtr->GetParameter(2)));
+            box->AddText(Form("#sigma 1 = %.2f ADC", std::abs(displayPtr->GetParameter(2))));
             box->AddText(Form("#mu 2 = %.2f ADC", displayPtr->GetParameter(4)));
-            box->AddText(Form("#sigma 2 = %.2f ADC",displayPtr->GetParameter(5)));
+            box->AddText(Form("#sigma 2 = %.2f ADC",std::abs(displayPtr->GetParameter(5))));
             box->AddText(Form("#chi^{2}/NDF = %.1f/ %1d", displayPtr->GetChisquare(),doublet.GetNDF()));
             box->AddText(Form("Gross = %0.f pulses", gross));
             box->AddText(Form("Est. Background = %.1f pulses", estimatedBackground));
