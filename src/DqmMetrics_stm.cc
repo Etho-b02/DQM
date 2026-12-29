@@ -13,13 +13,13 @@ int mu2e::DqmMetrics::stm(TDirectory& dir){
   // first is the index of the peaks amplitude; mean and width follow
   auto addPeak = [&](const char* histName, const char* fitName, const std::string& base,
                      bool isBaseline = false, const std::string& peak = "", int first = 0) {
-    constexpr int minStats = 100; // value of varibale available at compile time
+    constexpr int minStats = 100; // value of variable available at compile time
     auto* hist = dynamic_cast<TH1D*>(dir.Get(histName)); // Get hist
     TF1* fit = hist ? hist->GetFunction(fitName) : nullptr;
     int code = cOK; // Assume 
 
     // cOk     -> ok
-    // cmissig -> missing
+    // cmiss -> missing
     // cstat   -> not enough stats 
     // cerror  -> error
     
