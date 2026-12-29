@@ -23,8 +23,8 @@ int mu2e::DqmMetrics::stm(TDirectory& dir){
     // cstat   -> not enough stats 
     // cerror  -> error
     
-    const double amplitude = fit->GetParameter(first);
-    const double uncertainty = fit->GetParError(first);
+    const double amplitude = fit ? fit->GetParameter(first) : 0.0;
+    const double uncertainty = fit ? fit->GetParError(first): 0.0;
 
     if (!hist) {
       code = cmiss;
